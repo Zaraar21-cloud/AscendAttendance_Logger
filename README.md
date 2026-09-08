@@ -113,7 +113,6 @@ is used, is a better signal that somebody actually walked in.
 | `firestore.rules` | Firestore security rules |
 | `config.example.js` | Configuration template, copied to `config.js` |
 | `test-shared.js` | Session window checks, run with `node test-shared.js` |
-| `requirement.md` | Original requirements document, describing the retired GPS design |
 
 ## Firestore collections
 
