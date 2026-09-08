@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Sreenidhi Ascend — club room QR display and auto-checkout sweeper." />
+  <meta name="theme-color" content="#2d1b69" />
+  <title>Ascend — Club Room Display</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="ascend-logo.png" />
+  <style>
+    /* This page lives full-screen on the club computer, so it is laid out
+       for a monitor across the room rather than for a phone in the hand. */
+    .admin {
+      display: grid;
+      grid-template-columns: minmax(320px, 1fr) minmax(280px, 1fr);
+      gap: 28px;
+      align-items: start;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 20px 40px;
+    }
+
+    @media (max-width: 820px) {
+      .admin {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .qr-card {
+      text-align: center;
+    }
+
+    .qr-frame {
+      background: #ffffff;
+      border-radius: 20px;
+      padding: 18px;
+      display: inline-block;
+      box-shadow: var(--clay-input-inset-shadow);
+    }
+
+    .qr-frame canvas {
+      display: block;
+      width: 100%;
+      max-width: 420px;
+      height: auto;
+      image-rendering: pixelated;
+    }
+
+    .qr-card__title {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: var(--clay-text-primary);
+      margin: 0 0 6px;
+    }
+
+    .qr-card__hint {
+      color: var(--clay-text-muted);
+      font-size: 0.95rem;
+      margin: 0 0 20px;
+    }
+
+    .qr-card__meta {
+      margin-top: 18px;
+      font-size: 0.85rem;
+      color: var(--clay-text-muted);
+    }
+
+    .roster__title {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--clay-text-primary);
+      margin: 0 0 4px;
+    }
+
+    .roster__count {
+      color: var(--clay-text-muted);
+      font-size: 0.9rem;
+      margin: 0 0 16px;
+    }
+
+    .roster__list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 420px;
+      overflow-y: auto;
+    }
+
+    .roster__item {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      margin-bottom: 8px;
+      background: var(--clay-bg);
+      box-shadow: var(--clay-input-inset-shadow);
+    }
+
+    .roster__name {
+      font-weight: 600;
+      color: var(--clay-text-primary);
+      font-size: 0.95rem;
+    }
+
+    .roster__roll {
+      display: block;
+      font-weight: 400;
+      font-size: 0.78rem;
+      color: var(--clay-text-muted);
+    }
+
+    .roster__time {
+      font-size: 0.82rem;
+      color: var(--clay-text-muted);
+      white-space: nowrap;
+    }
+
+    .roster__empty {
+      color: var(--clay-text-muted);
+      font-size: 0.9rem;
+      text-align: center;
+      padding: 24px 0;
+    }
+
+    /* ---------- Lock screen ---------- */
+    .lock {
+      max-width: 420px;
+      margin: 0 auto;
+      text-align: center;
+    }
+
+    .lock__title {
+      font-size: 1.3rem;
+      font-weight: 800;
+      margin-bottom: 6px;
+      background: linear-gradient(135deg, var(--ascend-navy), var(--ascend-blue));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .lock__desc {
+      font-size: 0.88rem;
+      color: var(--clay-text-muted);
+      margin-bottom: 22px;
+      line-height: 1.5;
+    }
+
+    .lock .form-group {
+      text-align: left;
+    }
+
+    .lock__error {
+      color: var(--ascend-coral);
+      font-size: 0.85rem;
+      font-weight: 600;
+      min-height: 1.4em;
+      margin-bottom: 10px;
+    }
+
+    .lock__link {
+      display: inline-block;
+      margin-top: 18px;
+      font-size: 0.82rem;
+      color: var(--clay-text-muted);
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="dot-field-bg" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: -1;"></div>
+
+  <header class="header">
+    <div class="header__brand">
+      <div class="header__logo">
+        <img src="ascend-logo.png" alt="Ascend Logo"
+          style="width: 100%; height: 100%; object-fit: contain; border-radius: 14px;" />
+      </div>
+      <h1 class="header__title">Sreenidhi Ascend</h1>
+    </div>
+    <p class="header__subtitle">CLUB ROOM DISPLAY</p>
+  </header>
+
+  <div class="accent-strip"></div>
+
+  <!-- ═══════════ LOCK SCREEN ═══════════ -->
+  <!-- Shown until this browser has been unlocked once. -->
+  <section class="card lock" id="lock-card" style="display: none;">
+    <h2 class="lock__title">Club Display Sign In</h2>
+    <p class="lock__desc">This browser has not been used for the display before. Sign in once and it will remember.</p>
+
+    <div class="form-group">
+      <label for="lock-username">Username</label>
+      <input type="text" id="lock-username" class="form-input" autocomplete="username" value="admin" />
+    </div>
+
+    <div class="form-group">
+      <label for="lock-password">Password</label>
+      <input type="password" id="lock-password" class="form-input" autocomplete="current-password" />
+    </div>
+
+    <p class="lock__error" id="lock-error"></p>
+
+    <div class="btn-row btn-row--center">
+      <button type="button" id="lock-submit" class="btn btn--checkin">Unlock Display</button>
+    </div>
+
+    <a class="lock__link" href="resetpassword">Change the password</a>
+  </section>
+
+  <div class="admin" id="admin-body" style="display: none;">
+
+    <section class="card qr-card">
+      <h2 class="qr-card__title">Scan to Check In / Out</h2>
+      <p class="qr-card__hint">Each code works once. A fresh one appears the moment it is used.</p>
+      <div class="qr-frame">
+        <canvas id="qr-canvas"></canvas>
+      </div>
+      <p class="qr-card__meta" id="qr-meta">Generating code…</p>
+    </section>
+
+    <section class="card">
+      <h2 class="roster__title">Currently In</h2>
+      <p class="roster__count" id="roster-count">—</p>
+      <ul class="roster__list" id="roster-list"></ul>
+    </section>
+
+  </div>
+
+  <footer class="footer">
+    Sreenidhi Ascend &copy; 2026
+  </footer>
+
+  <script src="https://www.gstatic.com/firebasejs/10.9.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+
+  <!-- Deployment config: git-ignored. Copy config.example.js to config.js. -->
+  <script src="config.js"></script>
+  <script>
+    if (!window.AppSecrets) {
+      throw new Error(
+        'config.js is missing. Copy config.example.js to config.js and fill in your deployment values.'
+      );
+    }
+    firebase.initializeApp(window.AppSecrets.firebase);
+    const db = firebase.firestore();
+  </script>
+  <script src="dotfield.js"></script>
+  <script src="shared.js"></script>
+  <script src="admin-auth.js"></script>
+
+  <script>
+    /* ==========================================================
+       Club room display
+       ----------------------------------------------------------
+       Owns two jobs the member phones cannot do reliably:
+         1. hold exactly one live QR token and replace it the
+            instant a member spends it;
+         2. run the auto-checkout sweep on a timer, so sessions
+            close even when every phone has left the building.
+       ========================================================== */
+
+    const SWEEP_INTERVAL_MS = 60 * 1000;
+
+    // Remembers the token this machine minted last, so a reopened display
+    // can retire it. The rules deny listing `qr_tokens` — that is what
+    // keeps the live code unreadable from outside the room — so cleanup
+    // has to work from an id we already know.
+    const LAST_TOKEN_KEY = 'ascend_last_token';
+
+    const qrCanvas = document.getElementById('qr-canvas');
+    const qrMeta = document.getElementById('qr-meta');
+    const rosterList = document.getElementById('roster-list');
+    const rosterCount = document.getElementById('roster-count');
+
+    let currentTokenId = null;
+    let tokenUnsubscribe = null;
+
+    const qr = new QRious({
+      element: qrCanvas,
+      size: 680,          // drawn large, scaled down by CSS — stays crisp on a big screen
+      padding: 0,
+      level: 'M',
+      foreground: '#2d1b69',
+      background: '#ffffff',
+    });
+
+    // ── QR TOKEN ───────────────────────────────────────────────
+
+    /** URL a phone lands on after scanning — the member page, carrying the token. */
+    function memberUrl(tokenId) {
+      return new URL('index.html?t=' + tokenId, location.href).href;
+    }
+
+    /**
+     * Mints a fresh single-use token, draws it, and watches for it being
+     * spent. The watch is what makes the code one-time: app.js deletes the
+     * document inside a transaction, this snapshot fires, and we mint again.
+     */
+    async function mintToken() {
+      if (tokenUnsubscribe) {
+        tokenUnsubscribe();
+        tokenUnsubscribe = null;
+      }
+
+      const ref = db.collection('qr_tokens').doc();
+      await ref.set({ createdAt: Date.now() });
+      currentTokenId = ref.id;
+      localStorage.setItem(LAST_TOKEN_KEY, ref.id);
+
+      qr.value = memberUrl(ref.id);
+
+      qrMeta.textContent = 'Code ready · ' + new Date().toLocaleTimeString('en-US');
+
+      tokenUnsubscribe = ref.onSnapshot((snap) => {
+        if (!snap.exists && currentTokenId === ref.id) {
+          qrMeta.textContent = 'Code used — generating the next one…';
+          mintToken().catch(reportFatal);
+        }
+      });
+    }
+
+    /** Retire the token left live when this display was last closed. */
+    async function clearStaleToken() {
+      const stale = localStorage.getItem(LAST_TOKEN_KEY);
+      if (stale) await db.collection('qr_tokens').doc(stale).delete();
+    }
+
+    // ── ROSTER ─────────────────────────────────────────────────
+
+    function renderRoster(snapshot) {
+      rosterList.innerHTML = '';
+
+      if (snapshot.empty) {
+        rosterCount.textContent = 'Nobody is checked in right now.';
+        rosterList.innerHTML = '<li class="roster__empty">The room is empty.</li>';
+        return;
+      }
+
+      const sessions = snapshot.docs
+        .map((doc) => doc.data())
+        .sort((a, b) => a.clientTime - b.clientTime);
+
+      rosterCount.textContent = sessions.length + (sessions.length === 1 ? ' member' : ' members') + ' in the room';
+
+      sessions.forEach((data) => {
+        const li = document.createElement('li');
+        li.className = 'roster__item';
+
+        const who = document.createElement('span');
+        who.className = 'roster__name';
+        who.textContent = data.name || 'Unknown';
+
+        const roll = document.createElement('span');
+        roll.className = 'roster__roll';
+        roll.textContent = [data.rollNumber, data.branch].filter(Boolean).join(' · ');
+        who.appendChild(roll);
+
+        const when = document.createElement('span');
+        when.className = 'roster__time';
+        when.textContent = 'in ' + new Date(data.clientTime)
+          .toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+        li.append(who, when);
+        rosterList.appendChild(li);
+      });
+    }
+
+    // ── BOOT ───────────────────────────────────────────────────
+
+    function reportFatal(err) {
+      console.error('[Ascend Admin]', err);
+      qrMeta.textContent = 'Error: ' + err.message + ' — reload this page.';
+    }
+
+    /** Everything the display does. Runs only once this browser is unlocked. */
+    async function startDisplay() {
+      lockCard.style.display = 'none';
+      adminBody.style.display = '';
+
+      try {
+        await clearStaleToken();
+        await mintToken();
+      } catch (err) {
+        reportFatal(err);
+      }
+
+      db.collection('active_sessions').onSnapshot(renderRoster, reportFatal);
+
+      runAutoCheckoutSweep();
+      setInterval(runAutoCheckoutSweep, SWEEP_INTERVAL_MS);
+    }
+
+    // ── SIGN IN ────────────────────────────────────────────────
+
+    const lockCard = document.getElementById('lock-card');
+    const adminBody = document.getElementById('admin-body');
+    const lockUsername = document.getElementById('lock-username');
+    const lockPassword = document.getElementById('lock-password');
+    const lockSubmit = document.getElementById('lock-submit');
+    const lockError = document.getElementById('lock-error');
+
+    let credentials = null;
+
+    async function attemptUnlock() {
+      lockError.textContent = '';
+      lockSubmit.classList.add('loading');
+      lockSubmit.disabled = true;
+
+      try {
+        const ok = await checkPassword(credentials, lockUsername.value, lockPassword.value);
+        if (!ok) {
+          lockError.textContent = 'Wrong username or password.';
+          lockPassword.value = '';
+          lockPassword.focus();
+          return;
+        }
+        rememberBrowser(credentials);
+        await startDisplay();
+      } catch (err) {
+        lockError.textContent = err.message;
+      } finally {
+        lockSubmit.classList.remove('loading');
+        lockSubmit.disabled = false;
+      }
+    }
+
+    function showLockScreen() {
+      lockCard.style.display = 'block';
+      adminBody.style.display = 'none';
+      lockPassword.focus();
+    }
+
+    (async () => {
+      try {
+        credentials = await loadCredentials();
+      } catch (err) {
+        lockCard.style.display = 'block';
+        lockError.textContent = 'Could not reach the sign-in record: ' + err.message;
+        return;
+      }
+
+      lockSubmit.addEventListener('click', attemptUnlock);
+      [lockUsername, lockPassword].forEach((el) =>
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter') attemptUnlock(); })
+      );
+
+      // A password change elsewhere invalidates what this browser remembered,
+      // so it is asked again rather than trusting a stale unlock.
+      if (browserRemembers(credentials)) {
+        await startDisplay();
+      } else {
+        forgetBrowser();
+        showLockScreen();
+      }
+    })();
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const bgContainer = document.getElementById('dot-field-bg');
+      if (bgContainer) {
+        new DotField(bgContainer, {
+          dotRadius: 1.5,
+          dotSpacing: 14,
+          bulgeStrength: 67,
+          glowRadius: 160,
+          sparkle: false,
+          waveAmplitude: 0,
+          gradientFrom: 'rgba(45, 27, 105, 0.75)',
+          gradientTo: 'rgba(0, 145, 234, 0.65)',
+          glowColor: 'rgba(216, 27, 96, 0.15)'
+        });
+      }
+    });
+  </script>
+
+</body>
+
+</html>

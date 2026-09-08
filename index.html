@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="description"
-    content="Sreenidhi Ascend Club — Automated entry & attendance logging system with Wi-Fi and GPS verification." />
+    content="Sreenidhi Ascend Club — Automated entry & attendance logging system with one-time QR verification." />
   <meta name="theme-color" content="#2d1b69" />
   <title>Sreenidhi Ascend</title>
   <link rel="stylesheet" href="styles.css" />
@@ -35,8 +35,33 @@
   <!-- ═══════════ ACCENT STRIP ═══════════ -->
   <div class="accent-strip"></div>
 
+  <!-- ═══════════ SCAN GATE ═══════════ -->
+  <!-- Shown whenever the page was not opened by a live QR code. -->
+  <section class="card gate-card" id="gate-card" style="display: none;">
+    <div class="gate-card__icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+        stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <path d="M14 14h3v3h-3z" />
+        <path d="M20 14v3M17 20h4M14 20h0" />
+      </svg>
+    </div>
+    <h2 class="gate-card__title">Scan to Log</h2>
+    <p class="gate-card__text" id="gate-text">
+      Scan the QR code on the club room screen to log your attendance.
+    </p>
+
+    <div class="btn-row btn-row--center gate-card__actions">
+      <button type="button" id="btn-scan" class="btn btn--checkin">
+        Scan QR Code
+      </button>
+    </div>
+  </section>
+
   <!-- ═══════════ MAIN CARD ═══════════ -->
-  <main class="card" id="main-card">
+  <main class="card" id="main-card" style="display: none;">
 
     <!-- Status Indicator -->
     <div class="status-bar" id="status-bar">
@@ -99,15 +124,15 @@
       </div>
     </div>
 
-    <div class="form-group">
+    <div class="form-group" id="purpose-group">
       <label for="input-purpose">Purpose / Notes</label>
       <input type="text" id="input-purpose" class="form-input" placeholder="e.g. Smart India Hackathon"
         autocomplete="off" />
     </div>
 
-    <!-- Action Button -->
+    <!-- Action Button — label and colour set by app.js from session state -->
     <div class="btn-row btn-row--center">
-      <button type="button" id="btn-checkin" class="btn btn--checkin">
+      <button type="button" id="btn-action" class="btn btn--checkin">
         Check-In
       </button>
     </div>
@@ -133,11 +158,7 @@
       <p class="session-countdown__label" id="countdown-label">(Auto check-out in this time)</p>
     </div>
 
-    <div class="btn-row btn-row--center">
-      <button type="button" id="btn-checkout" class="btn btn--checkout">
-        Check-Out
-      </button>
-    </div>
+    <p class="session-hint">Tap <strong>Scan QR Code</strong> above to check out.</p>
   </section>
 
   <!-- ═══════════ CHECK-IN SUCCESS POPUP ═══════════ -->
@@ -149,32 +170,31 @@
           <path class="checkmark-check" fill="none" d="M14.1 27.2l7.1 7.2 16.7-16.8" />
         </svg>
       </div>
-      <h2 class="success-popup__title">You've Checked In!</h2>
-      <p class="success-popup__desc">Your attendance has been logged successfully.</p>
+      <h2 class="success-popup__title" id="success-title">You've Checked In!</h2>
+      <p class="success-popup__desc" id="success-desc">Your attendance has been logged successfully.</p>
       <button type="button" id="success-okay-btn" class="btn btn--checkin success-popup__btn">Okay</button>
     </div>
   </div>
+
+  <!-- ═══════════ CAMERA SCANNER ═══════════ -->
+  <div class="modal-overlay" id="scanner-overlay">
+    <div class="modal scanner" role="dialog" aria-labelledby="scanner-title">
+      <h2 class="modal__title" id="scanner-title">Scan the Club QR</h2>
+      <div class="scanner__viewport">
+        <!-- playsinline + muted are what let iOS Safari show the feed inline -->
+        <video id="scanner-video" playsinline muted autoplay></video>
+        <div class="scanner__reticle"></div>
+      </div>
+      <p class="scanner__status" id="scanner-status">Starting camera…</p>
+      <button type="button" id="scanner-cancel" class="modal__btn modal__btn--cancel">Cancel</button>
+    </div>
+  </div>
+  <canvas id="scanner-canvas" hidden></canvas>
 
   <!-- ═══════════ FOOTER ═══════════ -->
   <footer class="footer">
     Sreenidhi Ascend &copy; 2026
   </footer>
-
-  <!-- ═══════════ MANUAL CHECK-OUT MODAL ═══════════ -->
-  <div class="modal-overlay" id="modal-overlay">
-    <div class="modal" role="dialog" aria-labelledby="modal-title">
-      <h2 class="modal__title" id="modal-title">Manual Entry Time</h2>
-      <p class="modal__desc">
-        You haven't checked in today.<br />
-        Please select what time you entered the club room:
-      </p>
-      <input type="time" id="modal-time" class="modal__time-input" />
-      <div class="modal__actions">
-        <button type="button" id="modal-cancel" class="modal__btn modal__btn--cancel">Cancel</button>
-        <button type="button" id="modal-confirm" class="modal__btn modal__btn--confirm">Confirm</button>
-      </div>
-    </div>
-  </div>
 
   <!-- ═══════════ SCRIPTS ═══════════ -->
   <script src="https://www.gstatic.com/firebasejs/10.9.0/firebase-app-compat.js"></script>
@@ -193,7 +213,7 @@
   </script>
   <script src="borderglow.js"></script>
   <script src="dotfield.js"></script>
-  <script src="verification.js"></script>
+  <script src="shared.js"></script>
   <script src="app.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
@@ -227,28 +247,15 @@
         });
       });
 
-      // Initialize BorderGlow on Check-in button
-      const checkinBtn = document.getElementById('btn-checkin');
-      if (checkinBtn) {
-        new BorderGlow(checkinBtn, {
+      // Initialize BorderGlow on the single action button
+      const actionBtn = document.getElementById('btn-action');
+      if (actionBtn) {
+        new BorderGlow(actionBtn, {
           className: 'glow-wrap-btn',
           backgroundColor: 'transparent',
           glowColor: '200 100 50', // Ascend Blue-ish glow
           borderRadius: 18,
           colors: ['#0091ea', '#00b0ff', '#ffffff'],
-          glowRadius: 20
-        });
-      }
-
-      // Initialize BorderGlow on Check-out button
-      const checkoutBtn = document.getElementById('btn-checkout');
-      if (checkoutBtn) {
-        new BorderGlow(checkoutBtn, {
-          className: 'glow-wrap-btn',
-          backgroundColor: 'transparent',
-          glowColor: '340 90 60', // Ascend Magenta/Coral-ish glow
-          borderRadius: 18,
-          colors: ['#f0533c', '#d81b60', '#ffffff'],
           glowRadius: 20
         });
       }

@@ -3,8 +3,7 @@
    ============================================================
    Copy this file to `config.js` and fill in the real values for
    your own deployment. `config.js` is git-ignored so that project
-   credentials and the club room's physical coordinates never end
-   up in version control.
+   credentials never end up in version control.
 
        cp config.example.js config.js
 
@@ -31,25 +30,6 @@ window.AppSecrets = {
     messagingSenderId: 'YOUR_MESSAGING_SENDER_ID',
     appId: 'YOUR_APP_ID',
     measurementId: 'YOUR_MEASUREMENT_ID',
-  },
-
-  /**
-   * The club room's centre point, used as the origin for the
-   * Haversine distance check in `verification.js`.
-   *
-   * To find these: open Google Maps, right-click the centre of the
-   * room, and click the "lat, lng" pair at the top of the menu to
-   * copy it.
-   */
-  club: {
-    // Left as null deliberately: the app refuses to run a proximity check
-    // against unset coordinates rather than silently measuring your distance
-    // from (0, 0) and telling members they are 6,000 km from the club.
-    lat: null,
-    lng: null,
-
-    /** How close a member must be to check in, in metres. */
-    radiusMeters: 30,
   },
 
   /**

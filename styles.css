@@ -711,6 +711,105 @@ body {
   margin-top: 6px;
 }
 
+.session-hint {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--clay-text-muted);
+}
+
+/* ---------- Scan Gate ---------- */
+/* Shown when the page was opened without a live QR token. */
+.gate-card {
+  text-align: center;
+  animation: fadeSlideIn 0.5s var(--ease-clay) forwards;
+}
+
+.gate-card__icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  margin: 0 auto 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--ascend-navy), var(--ascend-blue));
+  box-shadow:
+    5px 5px 14px rgba(45, 27, 105, 0.28),
+    -5px -5px 14px #ffffff,
+    inset 1px 1px 3px rgba(255, 255, 255, 0.5);
+}
+
+.gate-card__icon svg {
+  width: 32px;
+  height: 32px;
+  color: #ffffff;
+}
+
+.gate-card__title {
+  font-size: 1.3rem;
+  font-weight: 800;
+  margin-bottom: 8px;
+  background: linear-gradient(135deg, var(--ascend-navy), var(--ascend-blue));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.gate-card__text {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--clay-text-muted);
+}
+
+.gate-card__actions {
+  margin-top: 22px;
+}
+
+/* ---------- Camera Scanner ---------- */
+.scanner {
+  text-align: center;
+}
+
+.scanner__viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  margin: 18px 0 14px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #1a1030;
+  box-shadow: var(--clay-input-inset-shadow);
+}
+
+.scanner__viewport video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Framing guide — purely visual, the decoder reads the whole frame. */
+.scanner__reticle {
+  position: absolute;
+  inset: 16%;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  border-radius: 18px;
+  box-shadow: 0 0 0 100vmax rgba(26, 16, 48, 0.35);
+  pointer-events: none;
+}
+
+.scanner__status {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--clay-text-muted);
+  margin-bottom: 18px;
+  min-height: 2.5em;
+}
+
+.scanner .modal__btn {
+  width: 100%;
+}
+
 /* ---------- Success Popup ---------- */
 .success-popup {
   text-align: center;

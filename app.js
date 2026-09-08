@@ -1,140 +1,96 @@
 /* ============================================================
-   Sreenidhi Ascend — Application Controller (app.js)
+   Sreenidhi Ascend — Member Page Controller (app.js)
    ============================================================
-   Handles: LocalStorage sync, session state, form submission,
-   Google Sheets dispatch, toast notifications, and modal logic.
+   The member's half of the QR flow. A one-time QR shown on the
+   club computer opens this page as `index.html?t=<token>`.
+   Consuming that token logs a check-in, or a check-out if the
+   member already has an open session.
    ============================================================ */
 
-// ──────────────────────────────────────────────────────────────
-// CONFIGURATION
-// ──────────────────────────────────────────────────────────────
-
 const AppConfig = {
-  // Deployed Google Apps Script Web App URL.
-  // Set in config.js (git-ignored — see config.example.js).
-  APPS_SCRIPT_URL: (window.AppSecrets && window.AppSecrets.appsScriptUrl) || '',
-
-  // LocalStorage keys
   LS_KEYS: {
     name: 'club_name',
     branch: 'club_branch',
     rollNumber: 'club_rollNumber',
     phone: 'club_phone',
     role: 'club_role',
-    sessionStatus: 'club_session_status',
     lastCheckinTime: 'club_last_checkin_time',
-    sessionId: 'club_firestore_session_id',
   },
 
-  // Toast auto-dismiss (ms)
   TOAST_DURATION: 4000,
 
-  // Auto-checkout limit (3 hours in ms)
-  AUTO_CHECKOUT_LIMIT_MS: 3 * 60 * 60 * 1000,
+  SCAN_PROMPT: 'Scan the QR code on the club room screen to log your attendance.',
+  SPENT_PROMPT: 'This QR code has already been used. Scan the new one on the screen.',
+
+  // Pure QR decoder, pulled in only when the camera opens and only on
+  // browsers without a native one — it is 130 KB and most visits never
+  // need it.
+  JSQR_URL: 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
 };
 
-// ──────────────────────────────────────────────────────────────
-// DOM REFERENCES
-// ──────────────────────────────────────────────────────────────
+const DOM = {};
 
-const DOM = {
-  // Form inputs
-  nameInput: null,
-  branchInput: null,
-  rollInput: null,
-  phoneInput: null,
-  roleSelect: null,
-  purposeInput: null,
+/** Session the member currently has open, or null. Refreshed on submit. */
+let activeSession = null;
 
-  // Buttons
-  btnCheckin: null,
-  btnCheckout: null,
-
-  // Status bar
-  statusBar: null,
-  statusText: null,
-
-  // Modal
-  modalOverlay: null,
-  modalTimeInput: null,
-  modalCancel: null,
-  modalConfirm: null,
-
-  // Toast container
-  toastContainer: null,
-
-  // Main card (form)
-  mainCard: null,
-
-  // Active session view
-  activeSession: null,
-  checkinTimeDisplay: null,
-  countdownTimer: null,
-  countdownLabel: null,
-
-  // Success popup
-  successOverlay: null,
-  successOkayBtn: null,
-};
+/** The `?t=` token from the QR, if this page was opened by a scan. */
+let scanToken = null;
 
 // ──────────────────────────────────────────────────────────────
 // INITIALIZATION
 // ──────────────────────────────────────────────────────────────
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   cacheDOMReferences();
   loadFromLocalStorage();
-  syncSessionUI();
   bindEvents();
-  startAutoCheckoutMonitor();
+
+  scanToken = new URLSearchParams(location.search).get('t');
+
+  const storedRoll = localStorage.getItem(AppConfig.LS_KEYS.rollNumber);
+  if (storedRoll) {
+    activeSession = await findActiveSession(storedRoll).catch(() => null);
+  }
+
+  if (!scanToken) {
+    showGate(AppConfig.SCAN_PROMPT);
+  } else if (!(await tokenExists(scanToken))) {
+    showGate(AppConfig.SPENT_PROMPT);
+  } else {
+    showForm();
+  }
 });
 
 function cacheDOMReferences() {
-  DOM.nameInput = document.getElementById('input-name');
-  DOM.branchInput = document.getElementById('input-branch');
-  DOM.rollInput = document.getElementById('input-roll');
-  DOM.phoneInput = document.getElementById('input-phone');
-  DOM.roleSelect = document.getElementById('input-role');
-  DOM.purposeInput = document.getElementById('input-purpose');
-
-  DOM.btnCheckin = document.getElementById('btn-checkin');
-  DOM.btnCheckout = document.getElementById('btn-checkout');
-
-  DOM.statusBar = document.getElementById('status-bar');
-  DOM.statusText = document.getElementById('status-text');
-
-  DOM.modalOverlay = document.getElementById('modal-overlay');
-  DOM.modalTimeInput = document.getElementById('modal-time');
-  DOM.modalCancel = document.getElementById('modal-cancel');
-  DOM.modalConfirm = document.getElementById('modal-confirm');
-
-  DOM.toastContainer = document.getElementById('toast-container');
-
-  // New elements
-  DOM.mainCard = document.getElementById('main-card');
-  DOM.activeSession = document.getElementById('active-session');
-  DOM.checkinTimeDisplay = document.getElementById('checkin-time-display');
-  DOM.countdownTimer = document.getElementById('countdown-timer');
-  DOM.countdownLabel = document.getElementById('countdown-label');
-  DOM.successOverlay = document.getElementById('success-overlay');
-  DOM.successOkayBtn = document.getElementById('success-okay-btn');
+  const ids = [
+    'input-name', 'input-branch', 'input-roll', 'input-phone', 'input-role', 'input-purpose',
+    'btn-action', 'gate-card', 'gate-text', 'main-card', 'status-bar', 'status-text',
+    'purpose-group', 'active-session', 'checkin-time-display', 'countdown-timer',
+    'countdown-label', 'toast-container', 'success-overlay', 'success-title',
+    'success-desc', 'success-okay-btn', 'btn-scan', 'scanner-overlay',
+    'scanner-video', 'scanner-canvas', 'scanner-status', 'scanner-cancel',
+  ];
+  ids.forEach((id) => {
+    // 'input-name' -> DOM.inputName
+    const key = id.replace(/-(\w)/g, (_, c) => c.toUpperCase());
+    DOM[key] = document.getElementById(id);
+  });
 }
 
 // ──────────────────────────────────────────────────────────────
-// LOCAL STORAGE — LOAD & SAVE
+// LOCAL STORAGE (form prefill only — session state lives in Firestore)
 // ──────────────────────────────────────────────────────────────
 
 function loadFromLocalStorage() {
-  const keys = AppConfig.LS_KEYS;
-
-  DOM.nameInput.value = localStorage.getItem(keys.name) || '';
-  DOM.branchInput.value = localStorage.getItem(keys.branch) || '';
-  DOM.rollInput.value = localStorage.getItem(keys.rollNumber) || '';
-  DOM.phoneInput.value = localStorage.getItem(keys.phone) || '';
-  DOM.roleSelect.value = localStorage.getItem(keys.role) || 'Member';
+  const k = AppConfig.LS_KEYS;
+  DOM.inputName.value = localStorage.getItem(k.name) || '';
+  DOM.inputBranch.value = localStorage.getItem(k.branch) || '';
+  DOM.inputRoll.value = localStorage.getItem(k.rollNumber) || '';
+  DOM.inputPhone.value = localStorage.getItem(k.phone) || '';
+  DOM.inputRole.value = localStorage.getItem(k.role) || 'Member';
 }
 
-function saveFieldToLocalStorage(field, value) {
+function saveFieldToLocalStorage(fieldId, value) {
   const keyMap = {
     'input-name': AppConfig.LS_KEYS.name,
     'input-branch': AppConfig.LS_KEYS.branch,
@@ -142,88 +98,78 @@ function saveFieldToLocalStorage(field, value) {
     'input-phone': AppConfig.LS_KEYS.phone,
     'input-role': AppConfig.LS_KEYS.role,
   };
-
-  const lsKey = keyMap[field];
-  if (lsKey) {
-    localStorage.setItem(lsKey, value);
-  }
-}
-
-function setSessionStatus(status, timestamp) {
-  localStorage.setItem(AppConfig.LS_KEYS.sessionStatus, status);
-  if (timestamp) {
-    localStorage.setItem(AppConfig.LS_KEYS.lastCheckinTime, timestamp);
-  }
-}
-
-function getSessionStatus() {
-  return localStorage.getItem(AppConfig.LS_KEYS.sessionStatus) || 'OUT';
+  if (keyMap[fieldId]) localStorage.setItem(keyMap[fieldId], value);
 }
 
 // ──────────────────────────────────────────────────────────────
-// SESSION UI SYNC
+// VIEW SWITCHING
+// ──────────────────────────────────────────────────────────────
+
+/** No usable token: tell the member to scan, and show their live session if any. */
+function showGate(message) {
+  DOM.gateText.textContent = message;
+  DOM.gateCard.style.display = 'block';
+  DOM.mainCard.style.display = 'none';
+  renderActiveSessionCard();
+}
+
+/** Token accepted: show the form, labelled for whichever action is next. */
+function showForm() {
+  DOM.gateCard.style.display = 'none';
+  DOM.mainCard.style.display = 'block';
+  DOM.activeSession.style.display = 'none';
+  stopCountdownTimer();
+  applyMode(activeSession ? 'CHECK-OUT' : 'CHECK-IN');
+}
+
+function applyMode(action) {
+  const isCheckout = action === 'CHECK-OUT';
+
+  DOM.btnAction.textContent = isCheckout ? 'Check-Out' : 'Check-In';
+  DOM.btnAction.className = isCheckout ? 'btn btn--checkout' : 'btn btn--checkin';
+  DOM.btnAction.dataset.action = action;
+
+  // Purpose is asked on the way in, not on the way out.
+  DOM.purposeGroup.style.display = isCheckout ? 'none' : 'block';
+
+  DOM.statusBar.className = isCheckout ? 'status-bar status--in' : 'status-bar status--out';
+  DOM.statusText.textContent = isCheckout ? 'Checked In' : 'Not Checked In';
+}
+
+function renderActiveSessionCard() {
+  if (!activeSession) {
+    DOM.activeSession.style.display = 'none';
+    stopCountdownTimer();
+    return;
+  }
+
+  DOM.activeSession.style.display = 'block';
+  DOM.checkinTimeDisplay.textContent = new Date(activeSession.clientTime)
+    .toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  startCountdownTimer();
+}
+
+// ──────────────────────────────────────────────────────────────
+// COUNTDOWN
 // ──────────────────────────────────────────────────────────────
 
 let countdownIntervalId = null;
 
-function syncSessionUI() {
-  const status = getSessionStatus();
-
-  if (status === 'IN') {
-    // Show active session view, hide form
-    DOM.mainCard.style.display = 'none';
-    DOM.activeSession.style.display = 'block';
-
-    // Display check-in time
-    const checkinISO = localStorage.getItem(AppConfig.LS_KEYS.lastCheckinTime);
-    if (checkinISO) {
-      const checkinDate = new Date(checkinISO);
-      DOM.checkinTimeDisplay.textContent = checkinDate.toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      });
-    }
-
-    // Start countdown timer
-    startCountdownTimer();
-
-    DOM.statusBar.className = 'status-bar status--in';
-    DOM.statusText.textContent = 'Checked In';
-  } else {
-    // Show form, hide active session view
-    DOM.mainCard.style.display = 'block';
-    DOM.activeSession.style.display = 'none';
-
-    // Stop countdown
-    stopCountdownTimer();
-
-    DOM.btnCheckin.disabled = false;
-    DOM.statusBar.className = 'status-bar status--out';
-    DOM.statusText.textContent = 'Not Checked In';
-  }
-}
-
 function startCountdownTimer() {
-  stopCountdownTimer(); // clear any existing
-  updateCountdownDisplay(); // immediate update
+  stopCountdownTimer();
+  updateCountdownDisplay();
   countdownIntervalId = setInterval(updateCountdownDisplay, 1000);
 }
 
 function stopCountdownTimer() {
-  if (countdownIntervalId) {
-    clearInterval(countdownIntervalId);
-    countdownIntervalId = null;
-  }
+  clearInterval(countdownIntervalId);
+  countdownIntervalId = null;
 }
 
 function updateCountdownDisplay() {
-  const checkinISO = localStorage.getItem(AppConfig.LS_KEYS.lastCheckinTime);
-  if (!checkinISO) return;
+  if (!activeSession) return;
 
-  const checkinDate = new Date(checkinISO);
-  const autoCheckoutMs = getAutoCheckoutTime(checkinDate).getTime();
-  const remainingMs = autoCheckoutMs - Date.now();
+  const remainingMs = getAutoCheckoutTime(new Date(activeSession.clientTime)).getTime() - Date.now();
 
   if (remainingMs <= 0) {
     DOM.countdownTimer.textContent = '00:00:00';
@@ -233,12 +179,9 @@ function updateCountdownDisplay() {
   }
 
   const totalSec = Math.floor(remainingMs / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-
+  const pad = (n) => String(n).padStart(2, '0');
   DOM.countdownTimer.textContent =
-    `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    pad(Math.floor(totalSec / 3600)) + ':' + pad(Math.floor((totalSec % 3600) / 60)) + ':' + pad(totalSec % 60);
   DOM.countdownLabel.textContent = '(Auto check-out in this time)';
 }
 
@@ -247,407 +190,355 @@ function updateCountdownDisplay() {
 // ──────────────────────────────────────────────────────────────
 
 function bindEvents() {
-  // Auto-save form fields on input
-  const formFields = [
-    DOM.nameInput,
-    DOM.branchInput,
-    DOM.rollInput,
-    DOM.phoneInput,
-    DOM.roleSelect,
-  ];
+  [DOM.inputName, DOM.inputBranch, DOM.inputRoll, DOM.inputPhone, DOM.inputRole]
+    .forEach((el) => {
+      el.addEventListener('input', () => saveFieldToLocalStorage(el.id, el.value));
+      el.addEventListener('change', () => saveFieldToLocalStorage(el.id, el.value));
+    });
 
-  formFields.forEach((el) => {
-    el.addEventListener('input', () => saveFieldToLocalStorage(el.id, el.value));
-    el.addEventListener('change', () => saveFieldToLocalStorage(el.id, el.value));
+  DOM.btnAction.addEventListener('click', handleAction);
+
+  DOM.successOkayBtn.addEventListener('click', () => {
+    DOM.successOverlay.classList.remove('active');
+    showGate(AppConfig.SCAN_PROMPT);
   });
 
-  // Action buttons
-  DOM.btnCheckin.addEventListener('click', handleCheckIn);
-  DOM.btnCheckout.addEventListener('click', handleCheckOut);
-
-  // Success popup okay button
-  DOM.successOkayBtn.addEventListener('click', closeSuccessPopup);
-
-  // Modal buttons
-  DOM.modalCancel.addEventListener('click', closeModal);
-  DOM.modalConfirm.addEventListener('click', handleManualCheckout);
-
-  // Close modal on overlay click
-  DOM.modalOverlay.addEventListener('click', (e) => {
-    if (e.target === DOM.modalOverlay) closeModal();
-  });
-
-  // Close modal on Escape key
+  DOM.btnScan.addEventListener('click', openScanner);
+  DOM.scannerCancel.addEventListener('click', closeScanner);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && DOM.modalOverlay.classList.contains('active')) {
-      closeModal();
-    }
+    if (e.key === 'Escape' && DOM.scannerOverlay.classList.contains('active')) closeScanner();
   });
+}
+
+// ──────────────────────────────────────────────────────────────
+// CAMERA SCANNER
+// ──────────────────────────────────────────────────────────────
+//  A phone cannot be sent to its own camera app from a web page —
+//  there is no URL scheme for "open the QR scanner" — so the scan
+//  happens here instead, and members never have to leave the tab
+//  to check out.
+
+let scanStream = null;
+let scanFrameId = null;
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = src;
+    el.onload = resolve;
+    el.onerror = () => reject(new Error('Could not load the QR decoder.'));
+    document.head.appendChild(el);
+  });
+}
+
+/**
+ * Returns a function that reads one frame and gives back the decoded text,
+ * or null. Prefers the browser's own decoder — on Android Chrome that means
+ * nothing extra is downloaded at all — and falls back to jsQR for Safari.
+ */
+async function buildDecoder() {
+  if ('BarcodeDetector' in window) {
+    const formats = await BarcodeDetector.getSupportedFormats().catch(() => []);
+    if (formats.includes('qr_code')) {
+      const detector = new BarcodeDetector({ formats: ['qr_code'] });
+      return async () => {
+        const [found] = await detector.detect(DOM.scannerVideo).catch(() => []);
+        return found ? found.rawValue : null;
+      };
+    }
+  }
+
+  await loadScript(AppConfig.JSQR_URL);
+  const ctx = DOM.scannerCanvas.getContext('2d', { willReadFrequently: true });
+
+  return () => {
+    const video = DOM.scannerVideo;
+    if (!video.videoWidth) return null;
+
+    DOM.scannerCanvas.width = video.videoWidth;
+    DOM.scannerCanvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+
+    const frame = ctx.getImageData(0, 0, video.videoWidth, video.videoHeight);
+    const result = jsQR(frame.data, frame.width, frame.height, { inversionAttempts: 'dontInvert' });
+    return result ? result.data : null;
+  };
+}
+
+async function openScanner() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast('This browser cannot use the camera. Scan the code with your camera app instead.', 'error');
+    return;
+  }
+
+  DOM.scannerStatus.textContent = 'Starting camera…';
+  DOM.scannerOverlay.classList.add('active');
+
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
+    DOM.scannerVideo.srcObject = scanStream;
+    await DOM.scannerVideo.play();
+
+    const decode = await buildDecoder();
+    DOM.scannerStatus.textContent = 'Point your camera at the code on the club room screen.';
+    scanLoop(decode);
+  } catch (err) {
+    closeScanner();
+    showToast(cameraErrorMessage(err), 'error');
+  }
+}
+
+function scanLoop(decode) {
+  const tick = async () => {
+    if (!scanStream) return;
+
+    let text = null;
+    try {
+      text = await decode();
+    } catch (err) {
+      console.error('[Ascend] Decode error:', err);
+    }
+
+    if (text && handleScannedText(text)) return;
+
+    scanFrameId = requestAnimationFrame(tick);
+  };
+  scanFrameId = requestAnimationFrame(tick);
+}
+
+/**
+ * A scanned code is untrusted input, so nothing from it is ever navigated to
+ * directly. We accept only a URL on this same origin, pull the token out of
+ * it, and rebuild our own address — a poster in the corridor cannot use this
+ * to send anybody somewhere else.
+ * @returns {boolean} true if the code was ours and navigation has started
+ */
+function handleScannedText(text) {
+  let token = null;
+  try {
+    const url = new URL(text, location.href);
+    if (url.origin === location.origin) token = url.searchParams.get('t');
+  } catch (err) {
+    // Not a URL at all — some other QR code wandered into frame.
+  }
+
+  if (!token) {
+    DOM.scannerStatus.textContent = 'That is not the club code — try the one on the club room screen.';
+    return false;
+  }
+
+  DOM.scannerStatus.textContent = 'Code found — opening…';
+  closeScanner();
+  location.href = 'index.html?t=' + encodeURIComponent(token);
+  return true;
+}
+
+function closeScanner() {
+  cancelAnimationFrame(scanFrameId);
+  scanFrameId = null;
+
+  if (scanStream) {
+    scanStream.getTracks().forEach((track) => track.stop());
+    scanStream = null;
+  }
+
+  DOM.scannerVideo.srcObject = null;
+  DOM.scannerOverlay.classList.remove('active');
+}
+
+function cameraErrorMessage(err) {
+  if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
+    return 'Camera permission denied. Allow it in your browser settings, or scan the code with your camera app.';
+  }
+  if (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') {
+    return 'No camera found on this device.';
+  }
+  return err.message || 'Could not start the camera.';
+}
+
+// ──────────────────────────────────────────────────────────────
+// QR TOKEN
+// ──────────────────────────────────────────────────────────────
+
+async function tokenExists(token) {
+  try {
+    const doc = await db.collection('qr_tokens').doc(token).get();
+    return doc.exists;
+  } catch (err) {
+    console.error('[Ascend] Token lookup failed:', err);
+    return false;
+  }
+}
+
+/**
+ * Spends the token. The read-then-delete runs in a transaction so that
+ * two phones scanning the same code in the same second cannot both
+ * succeed — exactly one wins, the other is told to scan the fresh code.
+ * @returns {Promise<boolean>} true if this caller claimed the token
+ */
+async function consumeToken(token) {
+  const ref = db.collection('qr_tokens').doc(token);
+  try {
+    await db.runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      if (!doc.exists) throw new Error('TOKEN_SPENT');
+      tx.delete(ref);
+    });
+    return true;
+  } catch (err) {
+    if (err.message !== 'TOKEN_SPENT') console.error('[Ascend] Token consume failed:', err);
+    return false;
+  }
 }
 
 // ──────────────────────────────────────────────────────────────
 // FORM VALIDATION
 // ──────────────────────────────────────────────────────────────
 
-function validateForm(isCheckOut = false) {
-  const name = DOM.nameInput.value.trim();
-  const branch = DOM.branchInput.value.trim();
-  const roll = DOM.rollInput.value.trim();
-  const phone = DOM.phoneInput.value.trim();
-  const purpose = DOM.purposeInput.value.trim();
+function validateForm(needsPurpose) {
+  const checks = [
+    [DOM.inputName.value.trim(), DOM.inputName, 'Please enter your name.'],
+    [DOM.inputBranch.value.trim(), DOM.inputBranch, 'Please select your branch.'],
+    [DOM.inputRoll.value.trim(), DOM.inputRoll, 'Please enter your roll number.'],
+    [/^\d{10}$/.test(DOM.inputPhone.value.trim()), DOM.inputPhone, 'Please enter a valid 10-digit phone number.'],
+  ];
 
-  if (!name) {
-    showToast('Please enter your name.', 'warning');
-    DOM.nameInput.focus();
-    return false;
-  }
-  if (!branch) {
-    showToast('Please enter your branch.', 'warning');
-    DOM.branchInput.focus();
-    return false;
-  }
-  if (!roll) {
-    showToast('Please enter your roll number.', 'warning');
-    DOM.rollInput.focus();
-    return false;
-  }
-  if (!phone || !/^\d{10}$/.test(phone)) {
-    showToast('Please enter a valid 10-digit phone number.', 'warning');
-    DOM.phoneInput.focus();
-    return false;
-  }
-  if (!isCheckOut && !purpose) {
-    showToast('Please enter your purpose or notes.', 'warning');
-    DOM.purposeInput.focus();
-    return false;
+  if (needsPurpose) {
+    checks.push([DOM.inputPurpose.value.trim(), DOM.inputPurpose, 'Please enter your purpose or notes.']);
   }
 
+  for (const [ok, el, message] of checks) {
+    if (!ok) {
+      showToast(message, 'warning');
+      el.focus();
+      return false;
+    }
+  }
   return true;
 }
 
-// ──────────────────────────────────────────────────────────────
-// TIME CONSTRAINTS
-// ──────────────────────────────────────────────────────────────
+/**
+ * Blocks a second check-in inside an existing 3-hour window, so a single
+ * visit cannot be logged as several.
+ * @returns {string|null} an explanation if blocked, null if allowed
+ */
+function checkInCooldown() {
+  const last = localStorage.getItem(AppConfig.LS_KEYS.lastCheckinTime);
+  if (!last) return null;
 
-function isWithinCollegeHours(date = new Date()) {
-  const minutes = date.getHours() * 60 + date.getMinutes();
-  const isMorning = minutes >= 9 * 60 && minutes < 12 * 60 + 20; // 9:00 AM to 12:19 PM
-  const isAfternoon = minutes >= 13 * 60 && minutes < 16 * 60 + 10; // 1:00 PM to 4:09 PM
-  return isMorning || isAfternoon;
-}
+  const lastDate = new Date(last);
+  if (isNaN(lastDate.getTime())) return null;
 
-function getAutoCheckoutTime(checkinDate) {
-  const baseCheckout = new Date(checkinDate.getTime() + AppConfig.AUTO_CHECKOUT_LIMIT_MS); // 3 hours
+  const remainingMs = getAutoCheckoutTime(lastDate).getTime() - Date.now();
+  if (remainingMs <= 0) return null;
 
-  const noonBound = new Date(checkinDate);
-  noonBound.setHours(12, 20, 0, 0); // 12:20 PM
-
-  const afternoonBound = new Date(checkinDate);
-  afternoonBound.setHours(16, 10, 0, 0); // 4:10 PM
-
-  if (checkinDate < noonBound) {
-    return baseCheckout > noonBound ? noonBound : baseCheckout;
-  } else {
-    return baseCheckout > afternoonBound ? afternoonBound : baseCheckout;
-  }
+  const mins = Math.ceil(remainingMs / 60000);
+  const timeMsg = mins >= 60 ? Math.floor(mins / 60) + ' hr ' + (mins % 60) + ' min' : mins + ' min';
+  return 'You have already checked in today. Please wait ' + timeMsg + ' before checking in again.';
 }
 
 // ──────────────────────────────────────────────────────────────
-// CHECK-IN HANDLER
+// ACTION HANDLER
 // ──────────────────────────────────────────────────────────────
 
-async function handleCheckIn() {
-  if (!validateForm()) return;
+async function handleAction() {
+  const roll = DOM.inputRoll.value.trim();
+
+  // Firestore, not the button label, is the authority: the member may have
+  // typed a different roll number since the page loaded.
+  activeSession = roll ? await findActiveSession(roll).catch(() => null) : null;
+  const action = activeSession ? 'CHECK-OUT' : 'CHECK-IN';
+  applyMode(action);
+
+  if (!validateForm(action === 'CHECK-IN')) return;
 
   if (!isWithinCollegeHours()) {
-    showToast('Check-ins are only allowed between 9:00 AM - 12:20 PM and 1:00 PM - 4:10 PM.', 'error');
+    showToast('Attendance can only be logged between 9:00 AM – 12:20 PM and 1:00 PM – 4:10 PM.', 'error');
     return;
   }
 
-  const lastCheckin = localStorage.getItem(AppConfig.LS_KEYS.lastCheckinTime);
-  if (lastCheckin) {
-    const lastCheckinDate = new Date(lastCheckin);
-    if (!isNaN(lastCheckinDate.getTime())) {
-      const autoCheckoutTimeMs = getAutoCheckoutTime(lastCheckinDate).getTime();
-      const remainingMs = autoCheckoutTimeMs - Date.now();
-      if (remainingMs > 0) {
-        const remainingMinutes = Math.ceil(remainingMs / (60 * 1000));
-        const remainingHours = Math.floor(remainingMinutes / 60);
-        const remMins = remainingMinutes % 60;
-        const timeMsg = remainingHours > 0
-          ? `${remainingHours} hr ${remMins} min`
-          : `${remMins} min`;
-        showToast(`You have already checked in today. Cooldown active. Please wait ${timeMsg} before checking in again.`, 'warning');
-        return;
-      }
+  if (action === 'CHECK-IN') {
+    const blocked = checkInCooldown();
+    if (blocked) {
+      showToast(blocked, 'warning');
+      return;
     }
   }
 
-  setButtonLoading(DOM.btnCheckin, true);
+  setButtonLoading(DOM.btnAction, true);
 
-  const verification = await verifyPresence();
-
-  if (!verification.verified) {
-    setButtonLoading(DOM.btnCheckin, false);
-    showToast(verification.details, 'error');
+  if (!(await consumeToken(scanToken))) {
+    setButtonLoading(DOM.btnAction, false);
+    showGate(AppConfig.SPENT_PROMPT);
+    showToast('QR code expired. Please scan the new code on the screen.', 'error');
     return;
   }
 
-  const payload = buildPayload('CHECK-IN', verification.method, DOM.purposeInput.value.trim());
+  const payload = buildPayload(action);
+  const clientTime = Date.now();
 
-  // Write active session to Firestore
   try {
-    const docRef = await db.collection('active_sessions').add({
-      name: payload.name,
-      branch: payload.branch,
-      rollNumber: payload.rollNumber,
-      phone: payload.phone,
-      role: payload.role,
-      clientTime: Date.now(),
-      timestamp: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    localStorage.setItem(AppConfig.LS_KEYS.sessionId, docRef.id);
+    if (action === 'CHECK-IN') {
+      const ref = await db.collection('active_sessions').add({
+        name: payload.name,
+        branch: payload.branch,
+        rollNumber: payload.rollNumber,
+        phone: payload.phone,
+        role: payload.role,
+        clientTime: clientTime,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+      localStorage.setItem(AppConfig.LS_KEYS.lastCheckinTime, new Date(clientTime).toISOString());
+      // Keep it locally so the gate can show the countdown straight away.
+      activeSession = { id: ref.id, clientTime: clientTime };
+    } else {
+      await db.collection('active_sessions').doc(activeSession.id).delete();
+      activeSession = null;
+    }
   } catch (err) {
-    console.error('[Ascend] Firestore Check-in Error:', err);
+    console.error('[Ascend] Firestore session write failed:', err);
+    showToast('Could not update your session. Please tell a club lead.', 'error');
   }
 
-  // Submit attendance in the background (optimistic UI update)
-  submitAttendance(payload);
+  submitAttendance(payload).then((ok) => {
+    if (!ok) showToast('Attendance could not be sent to the sheet.', 'error');
+  });
 
-  setButtonLoading(DOM.btnCheckin, false);
-  setSessionStatus('IN', new Date().toISOString());
-
-  // Show success popup (form will be hidden when popup closes)
-  showSuccessPopup();
+  scanToken = null;
+  setButtonLoading(DOM.btnAction, false);
+  showSuccessPopup(action);
 }
 
-// ──────────────────────────────────────────────────────────────
-// CHECK-OUT HANDLER
-// ──────────────────────────────────────────────────────────────
-
-async function handleCheckOut() {
-  if (!validateForm(true)) return;
-
-  if (!isWithinCollegeHours()) {
-    showToast('Check-outs are only allowed between 9 AM and 4 PM.', 'error');
-    return;
-  }
-
-  const status = getSessionStatus();
-
-  if (status !== 'IN') {
-    const lastCheckin = localStorage.getItem(AppConfig.LS_KEYS.lastCheckinTime);
-    if (lastCheckin) {
-      const lastCheckinDate = new Date(lastCheckin);
-      if (!isNaN(lastCheckinDate.getTime())) {
-        const autoCheckoutTimeMs = getAutoCheckoutTime(lastCheckinDate).getTime();
-        const remainingMs = autoCheckoutTimeMs - Date.now();
-        if (remainingMs > 0) {
-          const remainingMinutes = Math.ceil(remainingMs / (60 * 1000));
-          const remainingHours = Math.floor(remainingMinutes / 60);
-          const remMins = remainingMinutes % 60;
-          const timeMsg = remainingHours > 0
-            ? `${remainingHours} hr ${remMins} min`
-            : `${remMins} min`;
-          showToast(`You have already checked in today. Cooldown active. Please wait ${timeMsg} before logging another session.`, 'warning');
-          return;
-        }
-      }
-    }
-
-    // Unlinked check-out — show modal for manual entry time
-    openModal();
-    return;
-  }
-
-  // Normal check-out
-  setButtonLoading(DOM.btnCheckout, true);
-
-  const verification = await verifyPresence();
-
-  if (!verification.verified) {
-    setButtonLoading(DOM.btnCheckout, false);
-    showToast(verification.details, 'error');
-    return;
-  }
-
-  const payload = buildPayload('CHECK-OUT', verification.method, DOM.purposeInput.value.trim());
-
-  // Remove from Firestore
-  const sessionId = localStorage.getItem(AppConfig.LS_KEYS.sessionId);
-  if (sessionId) {
-    try {
-      await db.collection('active_sessions').doc(sessionId).delete();
-      localStorage.removeItem(AppConfig.LS_KEYS.sessionId);
-    } catch (err) {
-      console.error('[Ascend] Firestore Check-out Error:', err);
-    }
-  }
-
-  // Submit attendance in the background
-  submitAttendance(payload);
-
-  setButtonLoading(DOM.btnCheckout, false);
-  setSessionStatus('OUT', null);
-  syncSessionUI();
-  showToast(`Checked out successfully`, 'success');
-}
-
-// ──────────────────────────────────────────────────────────────
-// MANUAL CHECK-OUT (MODAL)
-// ──────────────────────────────────────────────────────────────
-
-async function handleManualCheckout() {
-  const manualTime = DOM.modalTimeInput.value;
-
-  if (!manualTime) {
-    showToast('Please select your entry time.', 'warning');
-    return;
-  }
-
-  const [hoursStr, minutesStr] = manualTime.split(':');
-  const h = parseInt(hoursStr, 10);
-  const m = parseInt(minutesStr, 10);
-
+function buildPayload(action) {
   const now = new Date();
-  const manualDate = new Date(now);
-  manualDate.setHours(h, m, 0, 0);
-
-  // Constraints Validation
-  if (manualDate >= now) {
-    showToast('Check-in time must be in the past (less than current check-out time).', 'warning');
-    return;
-  }
-
-  const diffMs = now.getTime() - manualDate.getTime();
-  if (diffMs > 3 * 60 * 60 * 1000) {
-    showToast('Manual check-in time cannot be more than 3 hours ago.', 'warning');
-    return;
-  }
-
-  if (!isWithinCollegeHours(manualDate)) {
-    showToast('Selected check-in time must be between 9 AM and 4 PM.', 'warning');
-    return;
-  }
-
-  closeModal();
-  setButtonLoading(DOM.btnCheckout, true);
-
-  const verification = await verifyPresence();
-
-  if (!verification.verified) {
-    setButtonLoading(DOM.btnCheckout, false);
-    showToast(verification.details, 'error');
-    return;
-  }
-
-  // Convert to 12-hour AM/PM format
-  let displayH = h % 12 || 12;
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const formattedManualTime = `${String(displayH).padStart(2, '0')}:${minutesStr}:00 ${ampm}`;
-
-  const purposeValue = DOM.purposeInput.value.trim();
-
-  const payload = buildPayload('CHECK-OUT', verification.method, purposeValue);
-  payload.manualCheckInTime = formattedManualTime;
-  // Submit attendance in the background
-  submitAttendance(payload);
-
-  setButtonLoading(DOM.btnCheckout, false);
-  setSessionStatus('OUT', null);
-  syncSessionUI();
-  showToast(`✓ Manual entry logged & checked out (${verification.method})`, 'success');
-}
-
-// ──────────────────────────────────────────────────────────────
-// PAYLOAD BUILDER
-// ──────────────────────────────────────────────────────────────
-
-function buildPayload(action, verificationMethod, purpose) {
-  const dateStr = new Date().toLocaleDateString('en-GB'); // DD/MM/YYYY
-  const timeStr = new Date().toLocaleTimeString('en-US'); // hh:mm:ss AM/PM
-
   return {
-    timestamp: `${dateStr}, ${timeStr}`,
+    timestamp: now.toLocaleDateString('en-GB') + ', ' + now.toLocaleTimeString('en-US'),
     action: action,
-    name: DOM.nameInput.value.trim(),
-    branch: DOM.branchInput.value.trim(),
-    rollNumber: DOM.rollInput.value.trim(),
-    phone: DOM.phoneInput.value.trim(),
-    role: DOM.roleSelect.value,
-    purpose: purpose || '',
-    verificationMethod: verificationMethod || '',
+    name: DOM.inputName.value.trim(),
+    branch: DOM.inputBranch.value.trim(),
+    rollNumber: DOM.inputRoll.value.trim(),
+    phone: DOM.inputPhone.value.trim(),
+    role: DOM.inputRole.value,
+    purpose: action === 'CHECK-IN' ? DOM.inputPurpose.value.trim() : '',
+    verificationMethod: 'QR',
   };
 }
 
 // ──────────────────────────────────────────────────────────────
-// GOOGLE SHEETS SUBMISSION
+// SUCCESS POPUP
 // ──────────────────────────────────────────────────────────────
 
-async function submitAttendance(payload) {
-  try {
-    if (!AppConfig.APPS_SCRIPT_URL) {
-      showToast('⚠ Apps Script URL not configured. Check config.js', 'warning');
-      console.warn('[Ascend] Apps Script URL placeholder — payload:', payload);
-      // Return true for testing UI flow without backend
-      return true;
-    }
-
-    const response = await fetch(AppConfig.APPS_SCRIPT_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    // no-cors responses are opaque — we treat them as success
-    // since Apps Script returns 200 on successful doPost
-    return true;
-  } catch (err) {
-    console.error('[Ascend] Submission error:', err);
-    showToast('Failed to log attendance. Please try again.', 'error');
-    return false;
-  }
-}
-
-// ──────────────────────────────────────────────────────────────
-// MODAL CONTROLS
-// ──────────────────────────────────────────────────────────────
-
-function openModal() {
-  // Pre-fill with current time
-  const now = new Date();
-  const hours = String(now.getHours()).padStart(2, '0');
-  const minutes = String(now.getMinutes()).padStart(2, '0');
-  DOM.modalTimeInput.value = `${hours}:${minutes}`;
-
-  DOM.modalOverlay.classList.add('active');
-  DOM.modalTimeInput.focus();
-}
-
-function closeModal() {
-  DOM.modalOverlay.classList.remove('active');
-}
-
-// ──────────────────────────────────────────────────────────────
-// SUCCESS POPUP CONTROLS
-// ──────────────────────────────────────────────────────────────
-
-function showSuccessPopup() {
-  // Reset the checkmark animation by cloning the SVG
+function showSuccessPopup(action) {
+  // Replaying the SVG animation means re-inserting the node.
   const svg = DOM.successOverlay.querySelector('.checkmark-svg');
-  if (svg) {
-    const clone = svg.cloneNode(true);
-    svg.parentNode.replaceChild(clone, svg);
-  }
+  if (svg) svg.parentNode.replaceChild(svg.cloneNode(true), svg);
 
+  DOM.successTitle.textContent = action === 'CHECK-IN' ? 'You have Checked In!' : 'You have Checked Out!';
+  DOM.successDesc.textContent = 'Your attendance has been logged successfully.';
   DOM.successOverlay.classList.add('active');
-}
-
-function closeSuccessPopup() {
-  DOM.successOverlay.classList.remove('active');
-  // Now switch to the active session view
-  syncSessionUI();
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -655,124 +546,26 @@ function closeSuccessPopup() {
 // ──────────────────────────────────────────────────────────────
 
 function setButtonLoading(btn, isLoading) {
-  if (isLoading) {
-    btn.classList.add('loading');
-    btn.disabled = true;
-  } else {
-    btn.classList.remove('loading');
-    // Re-sync disabled state based on session
-    syncSessionUI();
-  }
+  btn.classList.toggle('loading', isLoading);
+  btn.disabled = isLoading;
 }
 
 // ──────────────────────────────────────────────────────────────
-// TOAST NOTIFICATION SYSTEM
+// TOASTS
 // ──────────────────────────────────────────────────────────────
 
 function showToast(message, type = 'info') {
-  const icons = {
-    success: '✓',
-    error: '✕',
-    warning: '⚠',
-    info: 'ℹ',
-  };
+  const icons = { success: '✓', error: '✕', warning: '⚠', info: 'ℹ' };
 
   const toast = document.createElement('div');
-  toast.className = `toast toast--${type}`;
-  toast.innerHTML = `
-    <span class="toast__icon">${icons[type] || icons.info}</span>
-    <span>${message}</span>
-  `;
+  toast.className = 'toast toast--' + type;
+  toast.innerHTML = '<span class="toast__icon">' + (icons[type] || icons.info) + '</span><span></span>';
+  toast.lastElementChild.textContent = message;
 
   DOM.toastContainer.appendChild(toast);
 
-  // Auto-dismiss
   setTimeout(() => {
     toast.classList.add('removing');
     toast.addEventListener('animationend', () => toast.remove());
   }, AppConfig.TOAST_DURATION);
-}
-
-// ──────────────────────────────────────────────────────────────
-// AUTO CHECK-OUT SYSTEM
-// ──────────────────────────────────────────────────────────────
-
-let isAutoCheckingOut = false;
-
-function startAutoCheckoutMonitor() {
-  checkAutoCheckout();
-  // Check every minute (when tab is active)
-  setInterval(checkAutoCheckout, 60 * 1000);
-
-  // Instantly check when user switches back to this tab or unlocks phone
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      checkAutoCheckout();
-    }
-  });
-
-  window.addEventListener('focus', checkAutoCheckout);
-}
-
-async function checkAutoCheckout() {
-  if (isAutoCheckingOut) return;
-
-  try {
-    // Fetch all active sessions, since check-out times are dynamically bounded per session
-    const snapshot = await db.collection('active_sessions').get();
-
-    if (!snapshot.empty) {
-      isAutoCheckingOut = true;
-      const checkoutPromises = [];
-
-      snapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        const docId = docSnap.id;
-
-        const checkinDate = new Date(data.clientTime);
-        const checkoutDate = getAutoCheckoutTime(checkinDate);
-
-        if (Date.now() >= checkoutDate.getTime()) {
-          const dateStr = checkoutDate.toLocaleDateString('en-GB');
-          const timeStr = checkoutDate.toLocaleTimeString('en-US');
-
-          const autoPayload = {
-            timestamp: `${dateStr}, ${timeStr}`,
-            action: 'CHECK-OUT',
-            name: data.name || 'Unknown',
-            branch: data.branch || '',
-            rollNumber: data.rollNumber || 'Unknown',
-            phone: data.phone || '',
-            role: data.role || '',
-            purpose: '',
-            verificationMethod: 'Auto (Time Limit Reached)',
-          };
-
-          const p = submitAttendance(autoPayload).then(() => {
-            return db.collection('active_sessions').doc(docId).delete();
-          });
-          checkoutPromises.push(p);
-
-          // If this is the current user's session, clear local status
-          if (localStorage.getItem(AppConfig.LS_KEYS.sessionId) === docId) {
-            setSessionStatus('OUT', null);
-            localStorage.removeItem(AppConfig.LS_KEYS.sessionId);
-            syncSessionUI();
-            showToast('Auto checked-out (Time limit reached).', 'info');
-          }
-        }
-      });
-
-      await Promise.all(checkoutPromises);
-      isAutoCheckingOut = false;
-    }
-  } catch (err) {
-    console.error("[Ascend] Auto Sweep Error:", err);
-    isAutoCheckingOut = false;
-  }
-}
-
-// Function retained for compatibility if manually called, but logic moved above
-async function performAutoCheckout(checkinTimeMs) {
-  // Logic is now handled centrally in checkAutoCheckout
 }

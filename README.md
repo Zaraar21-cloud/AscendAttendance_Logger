@@ -4,9 +4,11 @@
 
 # College Club Attendance Logger
 
-**A mobile-first attendance system that replaces the paper register — with GPS proximity verification, live session tracking, and automatic logging into Google Sheets.**
+Attendance for the Sreenidhi Ascend club room, replacing the paper register.
+Members scan a single use QR code shown on the club computer, and each visit is
+written into a Google Sheet.
 
-[**View the live app →**](https://ascend-attendance-logger.web.app/)
+[**Open the live app**](https://ascend-attendance-logger.web.app/)
 
 ![Vanilla JS](https://img.shields.io/badge/Vanilla_JS-ES6%2B-f7df1e?style=flat-square&logo=javascript&logoColor=black)
 ![Firebase](https://img.shields.io/badge/Firebase-Hosting_%2B_Firestore-ffca28?style=flat-square&logo=firebase&logoColor=black)
@@ -15,60 +17,111 @@
 
 </div>
 
----
-
 ## Overview
 
-Built for **Sreenidhi Ascend**, this is a single-page web app that members open on their phone when they enter the club room. It confirms they are physically present, records the check-in, tracks the session live, and writes a tidy per-day row into a Google Sheet the club leads can actually read.
+The club computer runs a display page showing a QR code. A member scans it,
+fills in their details once, and is checked in. Scanning again checks them out.
+Every code works exactly one time: the moment somebody uses it, the display
+replaces it with a new one.
 
-No installs, no accounts, no app store — a URL and a browser.
+There is nothing to install and no account to create. The whole thing is static
+HTML, CSS and JavaScript with no build step, hosted on Firebase, using Firestore
+for live session state and a Google Apps Script endpoint to append rows to a
+Google Sheet.
 
-## Features
-
-| | |
-|---|---|
-| **GPS proximity check** | Haversine distance against the club room's centre point, with accuracy-aware tolerance so indoor fixes still work. |
-| **Live session tracking** | Firestore holds open sessions; the UI shows a running countdown to the 3-hour auto-checkout. |
-| **Auto-checkout sweep** | Sessions left open past the limit are closed and logged automatically. |
-| **Retroactive check-out** | Forgot to check in? A modal captures the entry time and logs a complete session. |
-| **Remembers you** | Name, branch, roll number, phone and role persist in `localStorage` — one tap after the first visit. |
-| **Sheets as the database** | An Apps Script endpoint appends to a fresh, auto-formatted sheet per day. |
-| **Soft Claymorphism UI** | Tactile dual-shadow surfaces, an animated dot-field background, and reactive border glow on every control. |
-
-## Architecture
+## How it works
 
 ```
-Browser (single page, no build step)
-  │
-  ├── verification.js ──► navigator.geolocation
-  │                       Haversine distance vs. club centre
-  │                       accuracy-aware pass/fail
-  │
-  ├── app.js ──┬──► Firestore  `active_sessions`
-  │            │      open sessions + auto-checkout sweep
-  │            │
-  │            └──► Apps Script Web App  (POST)
-  │                    └──► Code.gs ──► Google Sheets (one tab per day)
-  │
-  └── config.js  (git-ignored)  Firebase config · club coordinates · endpoint
+   Club computer (admin.html)              Member phone (index.html?t=...)
+   ==========================              ===============================
+
+   mints a token   ------> QR ---- scan ---->  page opens with the token
+        ^                                                |
+        |                                        fills in the form
+        |                                                |
+        |                                    token is spent inside a
+        |                                    Firestore transaction
+        |                                                |
+        +---- token document deleted <-------------------+
+              display mints the next one                 |
+                                                  checked in, or out if
+                                                  that roll number already
+                                                  has an open session
 ```
 
-**Why GPS and not Wi-Fi?** An earlier version checked the public IP address. On campus Wi-Fi every access point shares one public IP, so it confirmed "somewhere on campus" rather than "in the club room" — useless at room resolution. It was removed in favour of GPS alone.
+Spending the token is a read then delete inside a transaction, so if two phones
+scan the same code at the same moment, exactly one of them wins. The other is
+told to scan the fresh code now on screen.
+
+Members can scan with their phone camera app, or press **Scan QR Code** on the
+page to open the camera without leaving the browser. The second option exists
+because checking out otherwise means hunting for the camera app. A web page
+cannot launch the phone's own QR scanner, since no URL scheme exists for it, so
+the scanner is built into the page. Where the browser provides `BarcodeDetector`
+it is used directly, and jsQR is loaded on demand only where it is not.
+
+A scanned code is treated as untrusted input. The page never navigates to
+whatever it decodes. It accepts only a URL on its own origin, reads the token
+parameter out of it, and rebuilds its own address, so a QR code posted anywhere
+else cannot redirect anybody.
+
+## Session rules
+
+All time logic lives in `shared.js` and is shared by both pages.
+
+| Rule | Value |
+| :--- | :--- |
+| Logging allowed | 09:00 to 12:20, and 13:00 to 16:10 |
+| Maximum session | 3 hours |
+| Auto checkout | 3 hours after check in, or the end of the current block (12:20 or 16:10), whichever comes first |
+| Repeat check in | Blocked while the previous 3 hour window is still running |
+
+The auto checkout sweep runs on the club computer once a minute. Sessions close
+automatically only while the display page is open, so it needs to stay up
+through club hours.
+
+## Pages
+
+| Path | Purpose |
+| :--- | :--- |
+| `/` | Member page. Scan gate, check in and check out form, live countdown. |
+| `/admin.html` | Club room display. Sign in, QR code, live roster, auto checkout sweep. |
+| `/resetpassword` | Change the display username and password. |
+
+## Why QR instead of GPS
+
+An earlier version verified presence with browser geolocation. Indoors it needed
+large accuracy tolerances to work at all, which made the radius check close to
+meaningless, and it could be spoofed from the browser console in one line. A code
+that is physically on a screen in the room, and that stops working the moment it
+is used, is a better signal that somebody actually walked in.
 
 ## Project structure
 
 | File | Role |
-|---|---|
-| `index.html` | Page structure, Firebase bootstrap, component wiring |
+| :--- | :--- |
+| `index.html` | Member page structure and Firebase bootstrap |
+| `app.js` | Member flow: token validation, camera scanner, session state, submission |
+| `admin.html` | Club room display: sign in gate, QR code, roster, sweep |
+| `admin-auth.js` | PBKDF2 credential check shared by the display and the reset page |
+| `resetpassword.html` | Password change form, served at `/resetpassword` |
+| `shared.js` | Time windows, Google Sheets dispatch, auto checkout sweep |
 | `styles.css` | Claymorphism design system and brand palette |
-| `app.js` | Session state, form handling, Firestore + Sheets dispatch, toasts, modals |
-| `verification.js` | GPS presence verification engine |
-| `dotfield.js` | Animated interactive dot-field background |
-| `borderglow.js` | Cursor-reactive border glow for inputs and buttons |
-| `Code.gs` | Google Apps Script backend (deploy into the Sheet's script editor) |
+| `dotfield.js` | Animated dot field background |
+| `borderglow.js` | Cursor reactive border glow for inputs and buttons |
+| `Code.gs` | Google Apps Script backend, pasted into the Sheet's script editor |
 | `firestore.rules` | Firestore security rules |
-| `config.example.js` | Configuration template — copy to `config.js` |
-| `requirement.md` | Original technical requirements document |
+| `config.example.js` | Configuration template, copied to `config.js` |
+| `test-shared.js` | Session window checks, run with `node test-shared.js` |
+| `requirement.md` | Original requirements document, describing the retired GPS design |
+
+## Firestore collections
+
+| Collection | Contents |
+| :--- | :--- |
+| `qr_tokens` | One document per live QR code. Created by the display, deleted when spent. |
+| `active_sessions` | One document per member currently checked in. |
+| `admin_config/auth` | Display username, PBKDF2 hash, salt and iteration count. |
 
 ## Setup
 
@@ -80,55 +133,130 @@ cd College-Club-Attendance-Logger
 cp config.example.js config.js
 ```
 
-Open `config.js` and fill in:
+Fill in `config.js`:
 
-- `firebase` — from Firebase Console → Project settings → Your apps → Web app
-- `club.lat` / `club.lng` — right-click the centre of your club room in Google Maps and click the coordinates to copy them
-- `club.radiusMeters` — how close a member must be (30 m is a sensible starting point)
-- `appsScriptUrl` — filled in after step 3
+* `firebase`, from Firebase Console, Project settings, Your apps, Web app
+* `appsScriptUrl`, filled in after step 2
 
-`config.js` is git-ignored. Leave it that way.
+`config.js` is git ignored. Leave it that way.
 
 **2. Set up the Google Sheet backend**
 
-Create a Google Sheet, then **Extensions → Apps Script**, paste in `Code.gs`, and deploy it:
+Create a Google Sheet, open Extensions then Apps Script, paste in `Code.gs`, and
+deploy it as a Web app with "Execute as" set to Me and "Who has access" set to
+Anyone. Copy the resulting `/exec` URL into `appsScriptUrl` in `config.js`.
 
-> Deploy → New deployment → **Web app** → Execute as **Me** → Who has access **Anyone**
+**3. Configure hosting**
 
-Copy the resulting `/exec` URL into `appsScriptUrl` in `config.js`.
+`firebase.json` is git ignored, since it carries deployment specifics. Create it
+with the following, which points at the rules file, keeps code out of the browser
+cache, and routes `/resetpassword`:
 
-**3. Deploy Firestore rules and the site**
+```json
+{
+  "hosting": {
+    "public": ".",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**", "test-*.js"],
+    "rewrites": [
+      { "source": "/resetpassword", "destination": "/resetpassword.html" }
+    ],
+    "headers": [
+      { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "**/*.@(html|js|css)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "**/*.@(png|jpg|jpeg|svg|ico|webp)", "headers": [{ "key": "Cache-Control", "value": "max-age=604800" }] }
+    ]
+  },
+  "firestore": { "rules": "firestore.rules" }
+}
+```
+
+The cache headers matter. No filename in this project is content hashed, so
+without them Firebase serves HTML and JavaScript with a one hour lifetime and
+members keep running old code after a deploy.
+
+**4. Deploy**
 
 ```bash
 firebase login
-firebase init            # Hosting + Firestore, existing project
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
 ```
 
-Hosting serves the project root, so `config.js` ships with the deploy even though it is git-ignored.
+Hosting serves the project root, so `config.js` ships with the deploy even
+though it is git ignored.
 
-**4. Run locally**
+**5. Run the club room display**
 
-Any static server works — geolocation requires `https://` or `localhost`:
+Open `/admin.html` on the club computer. The first time a browser opens it, it
+asks for a username and password. The defaults are `admin` and `admin` until you
+change them, which you should do before the club uses this.
+
+That browser is then remembered and will not ask again. Change the password at
+`/resetpassword`, which requires the current password first. Changing it signs
+every other club computer out, and each is asked once more on its next load.
+
+Leave the display open and full screen through club hours.
+
+**6. Run locally**
 
 ```bash
 python -m http.server 8000
-# then open http://localhost:8000
 ```
 
-## Security notes
+The member page is at `http://localhost:8000` and the display at
+`http://localhost:8000/admin.html`. The camera scanner and the password hashing
+both need a secure context, which `localhost` counts as. The QR code encodes a
+URL relative to wherever the display is served from, so a phone can only scan a
+locally served code if it can reach that host.
 
-This is worth stating plainly, because it is easy to get wrong:
+## Tests
 
-**Everything in `config.js` is public once deployed.** It is a client-side app — the browser downloads the Firebase config and the club coordinates, so anyone can read them with DevTools. Keeping `config.js` out of the repository prevents the coordinates from being indexed and scraped, and keeps forks from inheriting this club's credentials. It is *not* access control.
+```bash
+node test-shared.js
+```
 
-What actually provides protection:
+Covers the session window boundaries: when logging is allowed, and where the
+three hour limit gets clipped to the end of a college block.
 
-- **`firestore.rules`** — the only real boundary on the database. Deploy them; the default "test mode" rules leave the whole project world-writable.
-- **API key restrictions** — in Google Cloud Console → Credentials, restrict the Firebase browser key by HTTP referrer to your hosting domain.
-- **Accept that GPS is advisory.** Browser geolocation can be spoofed by any determined user with developer tools. This system raises the effort required to fake attendance; it does not make it impossible. Treat the log as a good-faith record, not an audit trail.
+## Security
+
+Worth stating plainly, because it is easy to get wrong.
+
+**Everything in `config.js` is public once deployed.** This is a client side
+app, so the browser downloads the Firebase configuration and anyone can read it
+with developer tools. Keeping the file out of the repository stops forks
+inheriting this club's project. It is not access control.
+
+What actually helps:
+
+* **`firestore.rules`** is the only real boundary on the database. Deploy it. The
+  default test mode rules leave the whole project world writable.
+* **API key restrictions.** In Google Cloud Console, under Credentials, restrict
+  the Firebase browser key by HTTP referrer to your hosting domain.
+* **`qr_tokens` can be fetched by id but never listed.** That rule is doing real
+  work. The token id is a twenty character random string, so the only practical
+  way to learn the live code is to look at the screen. Relaxing it to a plain
+  `allow read` would let anyone read the current token from anywhere, and the QR
+  code would mean nothing.
+
+Known limits, stated honestly:
+
+* **The display sign in is a deterrent, not access control.** There is no server,
+  so the credential record has to be readable by the browser that checks it. The
+  password itself is never stored, only a PBKDF2-SHA256 hash over a random salt
+  at 210,000 iterations, but anyone who reads the record can attack the hash
+  offline, and `admin` falls to the first dictionary guess. The gate stops a
+  passer by opening the display. It does not stop a determined student.
+* **Anyone can still write to `qr_tokens`.** Rules cannot tell the club computer
+  apart from a member's phone without authentication, so a determined member
+  could mint a token and check in from home.
+* **`active_sessions` is world readable and holds names and phone numbers.** The
+  sweep and the check in lookup both need to read it without a signed in user.
+
+All three have the same fix: Firebase Authentication with an admin account, which
+would let `qr_tokens` writes and `active_sessions` reads be restricted properly.
+Until then, treat the log as a good faith record rather than an audit trail.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

@@ -3,18 +3,19 @@ rules_version = '2';
 // ============================================================
 //  Sreenidhi Ascend — Firestore Security Rules
 // ============================================================
-//  The attendance logger has no sign-in step: members open the
-//  page and check in. That means these rules are the ONLY thing
-//  standing between the database and the public internet, and
-//  they cannot verify *who* is writing — only *what* is written.
+//  The attendance logger has no sign-in step: members scan the
+//  QR code on the club room screen and log. That means these
+//  rules are the ONLY thing standing between the database and
+//  the public internet, and they cannot verify *who* is writing
+//  — only *what* is written.
 //
 //  So the goal here is damage limitation, not authentication:
-//    * only the `active_sessions` collection is reachable at all
+//    * only `active_sessions` and `qr_tokens` are reachable
 //    * documents must match the exact shape the client writes
-//    * field lengths are capped so the collection cannot be used
-//      as free storage
-//    * `update` is denied outright — a session is created on
-//      check-in and deleted on check-out, never edited
+//    * field lengths are capped so the collections cannot be
+//      used as free storage
+//    * `update` is denied outright — documents in both
+//      collections are created once and deleted, never edited
 //
 //  If this club ever needs real guarantees about who checked in,
 //  the fix is Firebase Anonymous or Google auth plus an
@@ -39,10 +40,64 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // Everything outside active_sessions is unreachable from the client.
+    // One-time QR tokens. The admin display creates one; the member page
+    // spends it by deleting it inside a transaction, which is what makes
+    // a code single-use. Note the honest limit: without authentication
+    // these rules cannot tell the club computer apart from a member's
+    // phone, so anyone can mint a token for themselves. Like the GPS
+    // check before it, the QR raises the effort of faking attendance
+    // rather than making it impossible.
+    match /qr_tokens/{tokenId} {
+
+      // `get` by id only — never `list`. This is what keeps the code
+      // tied to the room: the id is a 20-character random string, so
+      // the only practical way to learn the live token is to point a
+      // camera at the screen. Allowing `list` here would let anyone
+      // read the current token from anywhere and the QR would mean
+      // nothing.
+      allow get: if true;
+      allow list: if false;
+
+      allow create: if request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt is int;
+
+      // Spending a token deletes it.
+      allow delete: if true;
+
+      allow update: if false;
+    }
+
+    // The club display's sign-in record: a username, a random salt, and a
+    // PBKDF2-SHA256 hash. Never a plain-text password.
+    //
+    // `read` has to be open because the check happens in the browser — which
+    // is also why this gate is a deterrent and not access control. Anyone who
+    // reads this document can attack the hash offline, and `admin` is a
+    // one-guess dictionary word. Shape validation below at least stops the
+    // record being replaced with something malformed or used as free storage.
+    match /admin_config/auth {
+
+      allow read: if true;
+
+      allow create, update: if isWellFormedCredential(request.resource.data);
+
+      // Deleting it would silently reset the display to admin / admin on the
+      // next load, so it is not allowed at all.
+      allow delete: if false;
+    }
+
+    // Everything outside these collections is unreachable from the client.
     match /{document=**} {
       allow read, write: if false;
     }
+  }
+
+  function isWellFormedCredential(data) {
+    return data.keys().hasOnly(['username', 'salt', 'iterations', 'hash'])
+      && data.username is string && data.username.size() > 0 && data.username.size() <= 50
+      && data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 64
+      && data.iterations is int && data.iterations >= 100000
+      && data.hash is string && data.hash.size() >= 32 && data.hash.size() <= 128;
   }
 
   function isWellFormedSession(data) {
