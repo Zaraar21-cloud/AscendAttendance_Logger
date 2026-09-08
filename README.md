@@ -156,7 +156,7 @@ cache, and routes `/resetpassword`:
 {
   "hosting": {
     "public": ".",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**", "test-*.js"],
+    "ignore": ["firebase.json", "**/.*", "**/.*/**", "**/node_modules/**", "test-*.js"],
     "rewrites": [
       { "source": "/resetpassword", "destination": "/resetpassword.html" }
     ],
@@ -169,6 +169,10 @@ cache, and routes `/resetpassword`:
   "firestore": { "rules": "firestore.rules" }
 }
 ```
+
+Both dot patterns are needed. `**/.*` matches dot-prefixed *file names*, so it
+hides `.git` itself but not `.git/objects/...`, whose names are ordinary — without
+`**/.*/**` the whole repository history is uploaded and served publicly.
 
 The cache headers matter. No filename in this project is content hashed, so
 without them Firebase serves HTML and JavaScript with a one hour lifetime and
