@@ -18,7 +18,7 @@ const sandbox = { window: {}, console, db: null, fetch: null };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require('path').join(__dirname, 'shared.js'), 'utf8'), sandbox);
 
-const { isWithinCollegeHours, getAutoCheckoutTime } = sandbox;
+const { isWithinCollegeHours, getAutoCheckoutTime, groupSessionsByRole } = sandbox;
 
 /** A Date today at the given wall-clock time. */
 const at = (h, m) => new Date(2026, 0, 15, h, m, 0, 0);
@@ -40,4 +40,26 @@ assert.strictEqual(hhmm(getAutoCheckoutTime(at(13, 0))), '16:00', '3h fits insid
 assert.strictEqual(hhmm(getAutoCheckoutTime(at(14, 0))), '16:10', '3h overruns the afternoon, clipped to 16:10');
 assert.strictEqual(hhmm(getAutoCheckoutTime(at(12, 30))), '15:30', 'past noon uses the afternoon bound');
 
-console.log('OK — session window checks passed');
+// ── Roster grouping: dropdown order, plurals, unknown roles last ──
+const grouped = groupSessionsByRole([
+  { name: 'A', role: 'Member' },
+  { name: 'B', role: 'Software Lead' },
+  { name: 'C', role: 'Ghost Role' },
+  { name: 'D', role: 'Software Lead' },
+  { name: 'E', role: '' },
+  { name: 'F', role: 'Branding & Media' },
+]);
+
+// Arrays come back from the vm sandbox's own realm, so compare as strings
+// rather than with deepStrictEqual, which also checks the prototype.
+const names = (g) => g.members.map((m) => m.name).join(',');
+
+assert.strictEqual(
+  grouped.map((g) => g.heading).join('|'),
+  'Software Leads|Branding & Media|Members|Ghost Role',
+  'roles follow dropdown order, unknown last; only Lead/Member pluralise'
+);
+assert.strictEqual(names(grouped[0]), 'B,D', 'check-in order kept inside a group');
+assert.strictEqual(names(grouped[2]), 'A,E', 'a blank role counts as Member');
+
+console.log('OK — session window and roster grouping checks passed');

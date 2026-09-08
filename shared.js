@@ -74,6 +74,51 @@ async function submitAttendance(payload) {
 }
 
 // ──────────────────────────────────────────────────────────────
+// ROSTER GROUPING
+// ──────────────────────────────────────────────────────────────
+
+/**
+ * Heading order for the club room roster, matching the Club Role dropdown
+ * on the member page. A role that is not listed — an older value, or one
+ * added to the dropdown and not here — sorts to the bottom rather than
+ * disappearing.
+ */
+Shared.ROLE_ORDER = [
+  'Advisory Board', 'Operation Lead', 'IIC', 'Hardware Lead', 'Software Lead',
+  'Branding & Media', 'Startup & Incubation', 'Research & Development',
+  'Expo & Initiative', 'Community Lead', 'Campus Outreach Lead', 'Member',
+];
+
+/**
+ * Buckets open sessions under their role, in dropdown order.
+ * @returns {{role: string, heading: string, members: object[]}[]}
+ */
+function groupSessionsByRole(sessions) {
+  const byRole = new Map();
+
+  sessions.forEach((data) => {
+    const role = ((data.role || '').trim()) || 'Member';
+    if (!byRole.has(role)) byRole.set(role, []);
+    byRole.get(role).push(data);
+  });
+
+  const rank = (role) => {
+    const i = Shared.ROLE_ORDER.indexOf(role);
+    return i === -1 ? Shared.ROLE_ORDER.length : i;
+  };
+
+  return [...byRole.keys()]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    .map((role) => {
+      const members = byRole.get(role);
+      // 'Software Lead' -> 'Software Leads'. Roles that are not a countable
+      // noun ('Branding & Media', 'IIC') are left exactly as written.
+      const heading = members.length > 1 && /(Lead|Member)$/.test(role) ? role + 's' : role;
+      return { role: role, heading: heading, members: members };
+    });
+}
+
+// ──────────────────────────────────────────────────────────────
 // AUTO CHECK-OUT SWEEP
 // ──────────────────────────────────────────────────────────────
 

@@ -119,6 +119,20 @@
       white-space: nowrap;
     }
 
+    .roster__group {
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--clay-text-muted);
+      margin: 14px 0 8px;
+      padding: 0 4px;
+    }
+
+    .roster__group:first-child {
+      margin-top: 0;
+    }
+
     .roster__empty {
       color: var(--clay-text-muted);
       font-size: 0.9rem;
@@ -349,27 +363,36 @@
 
       rosterCount.textContent = sessions.length + (sessions.length === 1 ? ' member' : ' members') + ' in the room';
 
-      sessions.forEach((data) => {
-        const li = document.createElement('li');
-        li.className = 'roster__item';
+      groupSessionsByRole(sessions).forEach((group) => {
+        const heading = document.createElement('li');
+        heading.className = 'roster__group';
+        heading.textContent = group.heading + ' (' + group.members.length + ')';
+        rosterList.appendChild(heading);
 
-        const who = document.createElement('span');
-        who.className = 'roster__name';
-        who.textContent = data.name || 'Unknown';
-
-        const roll = document.createElement('span');
-        roll.className = 'roster__roll';
-        roll.textContent = [data.rollNumber, data.branch].filter(Boolean).join(' · ');
-        who.appendChild(roll);
-
-        const when = document.createElement('span');
-        when.className = 'roster__time';
-        when.textContent = 'in ' + new Date(data.clientTime)
-          .toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-        li.append(who, when);
-        rosterList.appendChild(li);
+        group.members.forEach((data) => rosterList.appendChild(rosterItem(data)));
       });
+    }
+
+    function rosterItem(data) {
+      const li = document.createElement('li');
+      li.className = 'roster__item';
+
+      const who = document.createElement('span');
+      who.className = 'roster__name';
+      who.textContent = data.name || 'Unknown';
+
+      const roll = document.createElement('span');
+      roll.className = 'roster__roll';
+      roll.textContent = [data.rollNumber, data.branch].filter(Boolean).join(' · ');
+      who.appendChild(roll);
+
+      const when = document.createElement('span');
+      when.className = 'roster__time';
+      when.textContent = 'in ' + new Date(data.clientTime)
+        .toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+      li.append(who, when);
+      return li;
     }
 
     // ── BOOT ───────────────────────────────────────────────────
