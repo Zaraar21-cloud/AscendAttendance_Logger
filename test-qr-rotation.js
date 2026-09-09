@@ -23,7 +23,7 @@ const vm = require('vm');
 const html = fs.readFileSync(path.join(__dirname, 'admin.html'), 'utf8');
 const displayScript = html
   .split(/<script[^>]*>/)
-  .find((block) => block.includes('Club room display'))
+  .find((block) => block.includes('Incubation Centre display'))
   .split('</script>')[0];
 
 // ── A Firestore stand-in that records what the display does ───

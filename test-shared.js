@@ -18,7 +18,11 @@ const sandbox = { window: {}, console, db: null, fetch: null };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require('path').join(__dirname, 'shared.js'), 'utf8'), sandbox);
 
-const { isWithinCollegeHours, getClosedReason, getAutoCheckoutTime, groupSessionsByRole } = sandbox;
+const { isWithinCollegeHours, getClosedReason, getAutoCheckoutTime, groupSessionsByRole, roleColor } = sandbox;
+
+// `Shared` is a top-level `const` in shared.js, so it lands in the context's
+// lexical scope rather than on the sandbox object. Ask the context for it.
+const Shared = vm.runInContext('Shared', sandbox);
 
 /** A Date today at the given wall-clock time. */
 const at = (h, m) => new Date(2026, 0, 15, h, m, 0, 0);
@@ -70,4 +74,14 @@ assert.strictEqual(
 assert.strictEqual(names(grouped[0]), 'B,D', 'check-in order kept inside a group');
 assert.strictEqual(names(grouped[2]), 'A,E', 'a blank role counts as Member');
 
-console.log('OK — session window and roster grouping checks passed');
+// ── Role colours: one per role, none repeated ───────────────
+// The display tells roles apart by colour alone, so a role added to the
+// dropdown without a colour, or two roles sharing one, is a real bug.
+Shared.ROLE_ORDER.forEach((role) =>
+  assert.ok(Shared.ROLE_COLORS[role], 'no colour for role: ' + role)
+);
+const colors = Shared.ROLE_ORDER.map(roleColor);
+assert.strictEqual(new Set(colors).size, colors.length, 'two roles share a colour');
+assert.strictEqual(roleColor('Some Unlisted Role'), '#6b5b95', 'unlisted role falls back');
+
+console.log('OK — session window, roster grouping and role colour checks passed');

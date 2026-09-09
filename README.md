@@ -2,10 +2,10 @@
 
 <img src="ascend-logo.png" alt="Sreenidhi Ascend" width="110" />
 
-# College Club Attendance Logger
+# College Incubation Centre Attendance Logger
 
-Attendance for the Sreenidhi Ascend club room, replacing the paper register.
-Members scan a single use QR code shown on the club computer, and each visit is
+Attendance for the Sreenidhi Ascend Incubation Centre, replacing the paper register.
+Members scan a single use QR code shown on the Incubation Centre computer, and each visit is
 written into a Google Sheet.
 
 [**Open the live app**](https://ascend-attendance-logger.web.app/)
@@ -19,7 +19,7 @@ written into a Google Sheet.
 
 ## Overview
 
-The club computer runs a display page showing a QR code. A member scans it,
+The Incubation Centre computer runs a display page showing a QR code. A member scans it,
 fills in their details once, and is checked in. Scanning again brings up those
 same details, read only, with a single check-out button.
 Every code works exactly one time and only for about thirty seconds: the moment
@@ -34,8 +34,8 @@ Google Sheet.
 ## How it works
 
 ```
-   Club computer (admin.html)              Member phone (index.html?t=...)
-   ==========================              ===============================
+   Incubation Centre computer (admin.html)   Member phone (index.html?t=...)
+   ======================================   ===============================
 
    mints a token   ------> QR ---- scan ---->  page opens with the token
         ^                                                |
@@ -60,7 +60,7 @@ told to scan the fresh code now on screen.
 
 A member who already has an open session never sees the form again. The page
 reads their session document back and shows it as a read-only popup — name,
-branch, roll number, phone, club role, purpose and the time they checked in —
+branch, roll number, phone, Incubation Centre role, purpose and the time they checked in —
 with one check-out button. Nothing on the way out is re-typed, so a check-out
 row can never disagree with the check-in row it closes. That is why the purpose
 note is stored on the session document and not only sent to the sheet.
@@ -102,16 +102,16 @@ All time logic lives in `shared.js` and is shared by both pages.
 | Repeat check in | Blocked while the previous 3 hour window is still running |
 | Outside those hours | The display blurs the QR code and shows why, and the member page refuses the scan |
 
-The auto checkout sweep runs on the club computer once a minute. Sessions close
+The auto checkout sweep runs on the Incubation Centre computer once a minute. Sessions close
 automatically only while the display page is open, so it needs to stay up
-through club hours.
+through Incubation Centre hours.
 
 ## Pages
 
 | Path | Purpose |
 | :--- | :--- |
 | `/` | Member page. Scan gate, check in form, check out review popup, live countdown. |
-| `/admin.html` | Club room display. Sign in, QR code, live roster, auto checkout sweep. |
+| `/admin.html` | Incubation Centre display. Sign in, QR code, live roster, auto checkout sweep. |
 | `/resetpassword` | Change the display username and password. |
 
 ## Why QR instead of GPS
@@ -129,7 +129,7 @@ somebody actually walked in.
 | :--- | :--- |
 | `index.html` | Member page structure and Firebase bootstrap |
 | `app.js` | Member flow: token spending, camera scanner, session state, submission |
-| `admin.html` | Club room display: sign in gate, QR code and rotation, roster, sweep |
+| `admin.html` | Incubation Centre display: sign in gate, QR code and rotation, roster, sweep |
 | `admin-auth.js` | PBKDF2 credential check shared by the display and the reset page |
 | `resetpassword.html` | Password change form, served at `/resetpassword` |
 | `shared.js` | Time windows, Google Sheets dispatch, auto checkout sweep |
@@ -217,17 +217,17 @@ firebase deploy --only hosting
 Hosting serves the project root, so `config.js` ships with the deploy even
 though it is git ignored.
 
-**5. Run the club room display**
+**5. Run the Incubation Centre display**
 
-Open `/admin.html` on the club computer. The first time a browser opens it, it
+Open `/admin.html` on the Incubation Centre computer. The first time a browser opens it, it
 asks for a username and password. The defaults are `admin` and `admin` until you
-change them, which you should do before the club uses this.
+change them, which you should do before the Incubation Centre uses this.
 
 That browser is then remembered and will not ask again. Change the password at
 `/resetpassword`, which requires the current password first. Changing it signs
-every other club computer out, and each is asked once more on its next load.
+every other Incubation Centre computer out, and each is asked once more on its next load.
 
-Leave the display open and full screen through club hours.
+Leave the display open and full screen through Incubation Centre hours.
 
 **6. Run locally**
 
@@ -269,7 +269,7 @@ Worth stating plainly, because it is easy to get wrong.
 **Everything in `config.js` is public once deployed.** This is a client side
 app, so the browser downloads the Firebase configuration and anyone can read it
 with developer tools. Keeping the file out of the repository stops forks
-inheriting this club's project. It is not access control.
+inheriting this Incubation Centre's project. It is not access control.
 
 What actually helps:
 
@@ -291,7 +291,7 @@ Known limits, stated honestly:
   at 210,000 iterations, but anyone who reads the record can attack the hash
   offline, and `admin` falls to the first dictionary guess. The gate stops a
   passer by opening the display. It does not stop a determined student.
-* **Anyone can still write to `qr_tokens`.** Rules cannot tell the club computer
+* **Anyone can still write to `qr_tokens`.** Rules cannot tell the Incubation Centre computer
   apart from a member's phone without authentication, so a determined member
   could mint a token and check in from home.
 * **Two people relaying a live code in real time still win.** Spending the token
@@ -301,7 +301,7 @@ Known limits, stated honestly:
   scanning and passes the current code to a friend who uses it within seconds.
   Nothing running only in the browser can close that, because proving the phone
   is in the room needs a server that can see where the request came from. The
-  live roster on the display is the practical check: a club lead glancing at it
+  live roster on the display is the practical check: a Incubation Centre lead glancing at it
   sees names appear for people who are not in the room.
 * **`active_sessions` is world readable and holds names and phone numbers.** The
   sweep and the check in lookup both need to read it without a signed in user.

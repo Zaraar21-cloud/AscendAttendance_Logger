@@ -1,7 +1,7 @@
 /* ============================================================
    Sreenidhi Ascend — Admin Gate (admin-auth.js)
    ============================================================
-   Shared by the club room display and the password reset page.
+   Shared by the Incubation Centre display and the password reset page.
 
    READ THIS BEFORE TRUSTING IT. The app has no server: the
    credential record lives in Firestore and is checked here, in

@@ -2,7 +2,7 @@
    Sreenidhi Ascend — Member Page Controller (app.js)
    ============================================================
    The member's half of the QR flow. A one-time QR shown on the
-   club computer opens this page as `index.html?t=<token>`, and
+   Incubation Centre computer opens this page as `index.html?t=<token>`, and
    the token is spent the moment this page loads — not when the
    form is submitted — so a photographed code dies as soon as
    the person actually in the room scans it. Whoever claims the
@@ -11,6 +11,9 @@
    ============================================================ */
 
 const AppConfig = {
+  // These keys keep the old `club_` prefix on purpose. They name data already
+  // sitting in members' browsers, so renaming them would silently empty every
+  // saved form on the next visit. The prefix is storage, not wording.
   LS_KEYS: {
     name: 'club_name',
     branch: 'club_branch',
@@ -22,7 +25,7 @@ const AppConfig = {
 
   TOAST_DURATION: 4000,
 
-  SCAN_PROMPT: 'Scan the QR code on the club room screen to log your attendance.',
+  SCAN_PROMPT: 'Scan the QR code on the Incubation Centre screen to log your attendance.',
   SPENT_PROMPT: 'This QR code has already been used. Scan the new one on the screen.',
 
   // Pure QR decoder, pulled in only when the camera opens and only on
@@ -93,7 +96,7 @@ function loadFromLocalStorage() {
   const k = AppConfig.LS_KEYS;
   DOM.inputName.value = localStorage.getItem(k.name) || '';
   DOM.inputBranch.value = localStorage.getItem(k.branch) || '';
-  DOM.inputRoll.value = localStorage.getItem(k.rollNumber) || '';
+  DOM.inputRoll.value = (localStorage.getItem(k.rollNumber) || '').toUpperCase();
   DOM.inputPhone.value = localStorage.getItem(k.phone) || '';
   DOM.inputRole.value = localStorage.getItem(k.role) || 'Member';
 }
@@ -149,7 +152,7 @@ function showCheckoutPopup() {
     ['Branch', activeSession.branch],
     ['Roll Number', activeSession.rollNumber],
     ['Phone', activeSession.phone],
-    ['Club Role', activeSession.role],
+    ['Incubation Centre Role', activeSession.role],
     ['Purpose', activeSession.purpose],
     ['Checked In At', formatClockTime(activeSession.clientTime)],
   ];
@@ -254,6 +257,14 @@ function updateCountdownDisplay() {
 // ──────────────────────────────────────────────────────────────
 
 function bindEvents() {
+  // Roll numbers are stored, matched and written to the sheet in upper case,
+  // so fold the letters as they are typed. Same length, so the caret holds.
+  DOM.inputRoll.addEventListener('input', () => {
+    const caret = DOM.inputRoll.selectionStart;
+    DOM.inputRoll.value = DOM.inputRoll.value.toUpperCase();
+    DOM.inputRoll.setSelectionRange(caret, caret);
+  });
+
   [DOM.inputName, DOM.inputBranch, DOM.inputRoll, DOM.inputPhone, DOM.inputRole]
     .forEach((el) => {
       el.addEventListener('input', () => saveFieldToLocalStorage(el.id, el.value));
@@ -352,7 +363,7 @@ async function openScanner() {
     await DOM.scannerVideo.play();
 
     const decode = await buildDecoder();
-    DOM.scannerStatus.textContent = 'Point your camera at the code on the club room screen.';
+    DOM.scannerStatus.textContent = 'Point your camera at the code on the Incubation Centre screen.';
     scanLoop(decode);
   } catch (err) {
     closeScanner();
@@ -395,7 +406,7 @@ function handleScannedText(text) {
   }
 
   if (!token) {
-    DOM.scannerStatus.textContent = 'That is not the club code — try the one on the club room screen.';
+    DOM.scannerStatus.textContent = 'That is not the Incubation Centre code. Try the one on the screen.';
     return false;
   }
 
@@ -505,7 +516,7 @@ function checkInCooldown() {
 
 /** Check-in from the form: work out which way this is going, then commit. */
 async function handleAction() {
-  const roll = DOM.inputRoll.value.trim();
+  const roll = DOM.inputRoll.value.trim().toUpperCase();
 
   // Firestore, not the button label, is the authority: the member may have
   // typed a different roll number since the page loaded.
@@ -589,7 +600,7 @@ async function commitAttendance(action, fields, button) {
     }
   } catch (err) {
     console.error('[Ascend] Firestore session write failed:', err);
-    showToast('Could not update your session. Please tell a club lead.', 'error');
+    showToast('Could not update your session. Please tell an Incubation Centre lead.', 'error');
   }
 
   submitAttendance(payload).then((ok) => {
@@ -607,7 +618,7 @@ function formFields() {
   return {
     name: DOM.inputName.value.trim(),
     branch: DOM.inputBranch.value.trim(),
-    rollNumber: DOM.inputRoll.value.trim(),
+    rollNumber: DOM.inputRoll.value.trim().toUpperCase(),
     phone: DOM.inputPhone.value.trim(),
     role: DOM.inputRole.value,
     purpose: DOM.inputPurpose.value.trim(),

@@ -108,7 +108,7 @@ const rows = app.DOM.checkoutDetails.children.map((row) => {
 
 assert.deepStrictEqual(
   rows.map((r) => r[0]),
-  ['Name', 'Branch', 'Roll Number', 'Phone', 'Club Role', 'Purpose', 'Checked In At'],
+  ['Name', 'Branch', 'Roll Number', 'Phone', 'Incubation Centre Role', 'Purpose', 'Checked In At'],
   'every field the member filled in is shown, in check-in order'
 );
 assert.deepStrictEqual(
@@ -138,7 +138,7 @@ app.setActiveSession({ ...session, purpose: '' });
 app.showCheckoutPopup();
 assert.deepStrictEqual(
   app.DOM.checkoutDetails.children.map((row) => row.children[0].textContent),
-  ['Name', 'Branch', 'Roll Number', 'Phone', 'Club Role', 'Checked In At'],
+  ['Name', 'Branch', 'Roll Number', 'Phone', 'Incubation Centre Role', 'Checked In At'],
   'an empty purpose is left out rather than shown as a blank row'
 );
 

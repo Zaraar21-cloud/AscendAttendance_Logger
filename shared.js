@@ -1,8 +1,9 @@
 /* ============================================================
    Sreenidhi Ascend — Shared Logic (shared.js)
    ============================================================
-   Loaded by both the member page (index.html) and the club
-   computer's admin page (admin.html). Holds the pieces both
+   Loaded by both the member page (index.html) and the
+   Incubation Centre computer's admin page (admin.html). Holds
+   the pieces both
    need: the college-hours / 3-hour session bounds, the Google
    Sheets dispatcher, and the auto-checkout sweep.
 
@@ -21,7 +22,7 @@ const Shared = {
 // ──────────────────────────────────────────────────────────────
 
 /**
- * Club room hours as minutes past midnight: open 9:00–12:20, shut for
+ * Incubation Centre hours as minutes past midnight: open 9:00–12:20, shut for
  * lunch, open again 13:10–16:10. Every other time rule on both pages
  * reads these, so the member page, the display and the sweep cannot drift.
  */
@@ -33,7 +34,7 @@ Shared.HOURS = {
 };
 
 /** 790 -> '1:10 PM'. */
-function formatClubTime(minutes) {
+function formatCentreTime(minutes) {
   const d = new Date();
   d.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
@@ -52,16 +53,16 @@ function getClosedReason(date = new Date()) {
   if (minutes >= H.lunchStart && minutes < H.lunchEnd) {
     return {
       title: 'Lunch Time',
-      detail: 'Please check in at ' + formatClubTime(H.lunchEnd) + '.',
+      detail: 'Please check in at ' + formatCentreTime(H.lunchEnd) + '.',
     };
   }
 
   if (minutes < H.open || minutes >= H.close) {
     return {
       title: 'Outside College Hours',
-      detail: 'The club room logs attendance from ' + formatClubTime(H.open) +
-        ' to ' + formatClubTime(H.close) + '. Please come back at ' +
-        formatClubTime(H.open) + '.',
+      detail: 'The Incubation Centre logs attendance from ' + formatCentreTime(H.open) +
+        ' to ' + formatCentreTime(H.close) + '. Please come back at ' +
+        formatCentreTime(H.open) + '.',
     };
   }
 
@@ -122,7 +123,7 @@ async function submitAttendance(payload) {
 // ──────────────────────────────────────────────────────────────
 
 /**
- * Heading order for the club room roster, matching the Club Role dropdown
+ * Heading order for the Incubation Centre roster, matching the Incubation Centre Role dropdown
  * on the member page. A role that is not listed — an older value, or one
  * added to the dropdown and not here — sorts to the bottom rather than
  * disappearing.
@@ -132,6 +133,34 @@ Shared.ROLE_ORDER = [
   'Branding & Media', 'Startup & Incubation', 'Research & Development',
   'Expo & Initiative', 'Community Lead', 'Campus Outreach Lead', 'Member',
 ];
+
+/**
+ * One accent colour per role, so a glance at the Incubation Centre display tells
+ * you which teams are in without reading a single name. Hues are spaced
+ * around the wheel rather than shaded by seniority — neighbouring roles
+ * in the list must not read as the same colour from across the room.
+ * Anything unlisted falls back to the muted brand purple, which is also
+ * what plain Members get.
+ */
+Shared.ROLE_COLORS = {
+  'Advisory Board': '#7c3aed',
+  'Operation Lead': '#4f46e5',
+  'IIC': '#b45309',
+  'Hardware Lead': '#dc2626',
+  'Software Lead': '#0091ea',
+  'Branding & Media': '#d81b60',
+  'Startup & Incubation': '#4d7c0f',
+  'Research & Development': '#0891b2',
+  'Expo & Initiative': '#ea580c',
+  'Community Lead': '#059669',
+  'Campus Outreach Lead': '#0d9488',
+  'Member': '#6b5b95',
+};
+
+/** Accent colour for a role, falling back to the muted brand purple. */
+function roleColor(role) {
+  return Shared.ROLE_COLORS[role] || '#6b5b95';
+}
 
 /**
  * Buckets open sessions under their role, in dropdown order.
@@ -170,7 +199,7 @@ let isSweeping = false;
 
 /**
  * Closes every open session that has passed its auto-checkout time.
- * Run continuously by the admin page on the club computer.
+ * Run continuously by the admin page on the Incubation Centre computer.
  * @returns {Promise<string[]>} roll numbers that were swept out
  */
 async function runAutoCheckoutSweep() {
