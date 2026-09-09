@@ -2,9 +2,12 @@
    Sreenidhi Ascend — Member Page Controller (app.js)
    ============================================================
    The member's half of the QR flow. A one-time QR shown on the
-   club computer opens this page as `index.html?t=<token>`.
-   Consuming that token logs a check-in, or a check-out if the
-   member already has an open session.
+   club computer opens this page as `index.html?t=<token>`, and
+   the token is spent the moment this page loads — not when the
+   form is submitted — so a photographed code dies as soon as
+   the person actually in the room scans it. Whoever claims the
+   token then logs a check-in, or a check-out if they already
+   have an open session.
    ============================================================ */
 
 const AppConfig = {
@@ -54,8 +57,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (!scanToken) {
     showGate(AppConfig.SCAN_PROMPT);
-  } else if (!(await tokenExists(scanToken))) {
+  } else if (!(await consumeToken(scanToken))) {
     showGate(AppConfig.SPENT_PROMPT);
+  } else if (activeSession) {
+    // Already checked in: there is nothing left to fill in, so show what
+    // Firestore holds and offer the one action that remains.
+    showCheckoutPopup();
   } else {
     showForm();
   }
@@ -69,6 +76,7 @@ function cacheDOMReferences() {
     'countdown-label', 'toast-container', 'success-overlay', 'success-title',
     'success-desc', 'success-okay-btn', 'btn-scan', 'scanner-overlay',
     'scanner-video', 'scanner-canvas', 'scanner-status', 'scanner-cancel',
+    'checkout-overlay', 'checkout-details', 'checkout-cancel', 'checkout-confirm',
   ];
   ids.forEach((id) => {
     // 'input-name' -> DOM.inputName
@@ -110,6 +118,7 @@ function showGate(message) {
   DOM.gateText.textContent = message;
   DOM.gateCard.style.display = 'block';
   DOM.mainCard.style.display = 'none';
+  DOM.checkoutOverlay.classList.remove('active');
   renderActiveSessionCard();
 }
 
@@ -118,8 +127,60 @@ function showForm() {
   DOM.gateCard.style.display = 'none';
   DOM.mainCard.style.display = 'block';
   DOM.activeSession.style.display = 'none';
+  DOM.checkoutOverlay.classList.remove('active');
   stopCountdownTimer();
   applyMode(activeSession ? 'CHECK-OUT' : 'CHECK-IN');
+}
+
+/**
+ * The check-out review popup. Every row is read from the session document
+ * rather than from the form or localStorage, so it shows what was actually
+ * logged on the way in — and shows it as text, so none of it can be edited
+ * on the way out.
+ */
+function showCheckoutPopup() {
+  DOM.gateCard.style.display = 'none';
+  DOM.mainCard.style.display = 'none';
+  DOM.activeSession.style.display = 'none';
+  stopCountdownTimer();
+
+  const rows = [
+    ['Name', activeSession.name],
+    ['Branch', activeSession.branch],
+    ['Roll Number', activeSession.rollNumber],
+    ['Phone', activeSession.phone],
+    ['Club Role', activeSession.role],
+    ['Purpose', activeSession.purpose],
+    ['Checked In At', formatClockTime(activeSession.clientTime)],
+  ];
+
+  DOM.checkoutDetails.innerHTML = '';
+  rows.forEach(([label, value]) => {
+    // Sessions written before purpose was stored have no such field, and a
+    // blank row reads worse than no row.
+    if (!value) return;
+
+    const row = document.createElement('div');
+    row.className = 'session-details__row';
+
+    const dt = document.createElement('dt');
+    dt.className = 'session-details__label';
+    dt.textContent = label;
+
+    const dd = document.createElement('dd');
+    dd.className = 'session-details__value';
+    dd.textContent = value;
+
+    row.append(dt, dd);
+    DOM.checkoutDetails.append(row);
+  });
+
+  DOM.checkoutOverlay.classList.add('active');
+}
+
+function closeCheckoutPopup() {
+  DOM.checkoutOverlay.classList.remove('active');
+  showGate(AppConfig.SCAN_PROMPT);
 }
 
 function applyMode(action) {
@@ -144,9 +205,12 @@ function renderActiveSessionCard() {
   }
 
   DOM.activeSession.style.display = 'block';
-  DOM.checkinTimeDisplay.textContent = new Date(activeSession.clientTime)
-    .toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  DOM.checkinTimeDisplay.textContent = formatClockTime(activeSession.clientTime);
   startCountdownTimer();
+}
+
+function formatClockTime(ms) {
+  return new Date(ms).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -203,10 +267,15 @@ function bindEvents() {
     showGate(AppConfig.SCAN_PROMPT);
   });
 
+  DOM.checkoutConfirm.addEventListener('click', handleCheckout);
+  DOM.checkoutCancel.addEventListener('click', closeCheckoutPopup);
+
   DOM.btnScan.addEventListener('click', openScanner);
   DOM.scannerCancel.addEventListener('click', closeScanner);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && DOM.scannerOverlay.classList.contains('active')) closeScanner();
+    if (e.key !== 'Escape') return;
+    if (DOM.scannerOverlay.classList.contains('active')) closeScanner();
+    else if (DOM.checkoutOverlay.classList.contains('active')) closeCheckoutPopup();
   });
 }
 
@@ -363,16 +432,6 @@ function cameraErrorMessage(err) {
 // QR TOKEN
 // ──────────────────────────────────────────────────────────────
 
-async function tokenExists(token) {
-  try {
-    const doc = await db.collection('qr_tokens').doc(token).get();
-    return doc.exists;
-  } catch (err) {
-    console.error('[Ascend] Token lookup failed:', err);
-    return false;
-  }
-}
-
 /**
  * Spends the token. The read-then-delete runs in a transaction so that
  * two phones scanning the same code in the same second cannot both
@@ -444,6 +503,7 @@ function checkInCooldown() {
 // ACTION HANDLER
 // ──────────────────────────────────────────────────────────────
 
+/** Check-in from the form: work out which way this is going, then commit. */
 async function handleAction() {
   const roll = DOM.inputRoll.value.trim();
 
@@ -455,8 +515,30 @@ async function handleAction() {
 
   if (!validateForm(action === 'CHECK-IN')) return;
 
-  if (!isWithinCollegeHours()) {
-    showToast('Attendance can only be logged between 9:00 AM – 12:20 PM and 1:00 PM – 4:10 PM.', 'error');
+  await commitAttendance(action, formFields(), DOM.btnAction);
+}
+
+/** Check-out from the review popup: the details are already known. */
+async function handleCheckout() {
+  if (!activeSession) {
+    closeCheckoutPopup();
+    return;
+  }
+  await commitAttendance('CHECK-OUT', activeSession, DOM.checkoutConfirm);
+}
+
+/**
+ * The one path that writes attendance, shared by the form and the review
+ * popup so the college-hours check, the spent-token guard and the Firestore
+ * write cannot drift apart between them.
+ * @param {string} action        'CHECK-IN' or 'CHECK-OUT'
+ * @param {object} fields        name/branch/rollNumber/phone/role/purpose
+ * @param {HTMLElement} button   the control to show the loading state on
+ */
+async function commitAttendance(action, fields, button) {
+  const closed = getClosedReason();
+  if (closed) {
+    showToast(closed.title + ' — ' + closed.detail, 'error');
     return;
   }
 
@@ -468,32 +550,39 @@ async function handleAction() {
     }
   }
 
-  setButtonLoading(DOM.btnAction, true);
+  setButtonLoading(button, true);
 
-  if (!(await consumeToken(scanToken))) {
-    setButtonLoading(DOM.btnAction, false);
+  // The token was already spent on arrival; this only stops a second
+  // submission off one scan.
+  if (!scanToken) {
+    setButtonLoading(button, false);
     showGate(AppConfig.SPENT_PROMPT);
     showToast('QR code expired. Please scan the new code on the screen.', 'error');
     return;
   }
 
-  const payload = buildPayload(action);
+  const payload = buildPayload(action, fields);
   const clientTime = Date.now();
 
   try {
     if (action === 'CHECK-IN') {
-      const ref = await db.collection('active_sessions').add({
+      const session = {
         name: payload.name,
         branch: payload.branch,
         rollNumber: payload.rollNumber,
         phone: payload.phone,
         role: payload.role,
+        // Stored so the check-out popup can read the visit back in full.
+        purpose: payload.purpose,
         clientTime: clientTime,
+      };
+      const ref = await db.collection('active_sessions').add({
+        ...session,
         timestamp: firebase.firestore.FieldValue.serverTimestamp(),
       });
       localStorage.setItem(AppConfig.LS_KEYS.lastCheckinTime, new Date(clientTime).toISOString());
       // Keep it locally so the gate can show the countdown straight away.
-      activeSession = { id: ref.id, clientTime: clientTime };
+      activeSession = { id: ref.id, ...session };
     } else {
       await db.collection('active_sessions').doc(activeSession.id).delete();
       activeSession = null;
@@ -508,21 +597,36 @@ async function handleAction() {
   });
 
   scanToken = null;
-  setButtonLoading(DOM.btnAction, false);
+  setButtonLoading(button, false);
+  DOM.checkoutOverlay.classList.remove('active');
   showSuccessPopup(action);
 }
 
-function buildPayload(action) {
-  const now = new Date();
+/** What the member typed into the form. */
+function formFields() {
   return {
-    timestamp: now.toLocaleDateString('en-GB') + ', ' + now.toLocaleTimeString('en-US'),
-    action: action,
     name: DOM.inputName.value.trim(),
     branch: DOM.inputBranch.value.trim(),
     rollNumber: DOM.inputRoll.value.trim(),
     phone: DOM.inputPhone.value.trim(),
     role: DOM.inputRole.value,
-    purpose: action === 'CHECK-IN' ? DOM.inputPurpose.value.trim() : '',
+    purpose: DOM.inputPurpose.value.trim(),
+  };
+}
+
+function buildPayload(action, fields) {
+  const now = new Date();
+  return {
+    timestamp: now.toLocaleDateString('en-GB') + ', ' + now.toLocaleTimeString('en-US'),
+    action: action,
+    name: fields.name,
+    branch: fields.branch,
+    rollNumber: fields.rollNumber,
+    phone: fields.phone,
+    role: fields.role,
+    // The purpose belongs to the visit, so it is written on the way in and
+    // left off the check-out row.
+    purpose: action === 'CHECK-IN' ? (fields.purpose || '') : '',
     verificationMethod: 'QR',
   };
 }

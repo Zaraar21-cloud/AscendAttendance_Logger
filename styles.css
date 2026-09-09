@@ -501,6 +501,68 @@ body {
   transform: scale(0.97);
 }
 
+/* ---------- Check-Out Review Popup ---------- */
+/* A little wider than the plain modal so two columns of details fit on a
+   phone without wrapping, and capped in height so a long purpose note
+   scrolls inside the card rather than pushing the buttons off screen. */
+.modal--session {
+  max-width: 420px;
+}
+
+.session-details {
+  margin: 0;
+  max-height: 46vh;
+  overflow-y: auto;
+  background: var(--clay-bg);
+  border-radius: var(--input-radius);
+  box-shadow: var(--clay-input-inset-shadow);
+  padding: 6px 18px;
+}
+
+.session-details__row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid rgba(107, 91, 149, 0.12);
+}
+
+.session-details__row:last-child {
+  border-bottom: none;
+}
+
+.session-details__label {
+  flex: 0 0 38%;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--clay-text-muted);
+}
+
+.session-details__value {
+  flex: 1;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ascend-navy);
+  overflow-wrap: anywhere;
+}
+
+.modal__btn--checkout {
+  background: linear-gradient(135deg, var(--ascend-coral), var(--ascend-magenta));
+  color: #ffffff;
+  box-shadow:
+    4px 4px 10px rgba(240, 83, 60, 0.3),
+    -4px -4px 10px #ffffff,
+    inset 1px 1px 3px rgba(255, 255, 255, 0.4),
+    inset -1px -1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.modal__btn--checkout:active {
+  transform: scale(0.97);
+}
+
 /* ---------- Toast Notifications ---------- */
 .toast-container {
   position: fixed;

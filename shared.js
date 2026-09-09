@@ -20,12 +20,56 @@ const Shared = {
 // TIME CONSTRAINTS
 // ──────────────────────────────────────────────────────────────
 
-/** Club is open 9:00–12:20 and 13:00–16:10. */
-function isWithinCollegeHours(date = new Date()) {
+/**
+ * Club room hours as minutes past midnight: open 9:00–12:20, shut for
+ * lunch, open again 13:10–16:10. Every other time rule on both pages
+ * reads these, so the member page, the display and the sweep cannot drift.
+ */
+Shared.HOURS = {
+  open: 9 * 60,
+  lunchStart: 12 * 60 + 20,
+  lunchEnd: 13 * 60 + 10,
+  close: 16 * 60 + 10,
+};
+
+/** 790 -> '1:10 PM'. */
+function formatClubTime(minutes) {
+  const d = new Date();
+  d.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+/**
+ * Why attendance cannot be logged right now, or null while the room is
+ * open. The display blurs its QR over this and the member page refuses a
+ * scan with it, so the screen never invites a scan that would bounce.
+ * @returns {{title: string, detail: string}|null}
+ */
+function getClosedReason(date = new Date()) {
   const minutes = date.getHours() * 60 + date.getMinutes();
-  const isMorning = minutes >= 9 * 60 && minutes < 12 * 60 + 20;
-  const isAfternoon = minutes >= 13 * 60 && minutes < 16 * 60 + 10;
-  return isMorning || isAfternoon;
+  const H = Shared.HOURS;
+
+  if (minutes >= H.lunchStart && minutes < H.lunchEnd) {
+    return {
+      title: 'Lunch Time',
+      detail: 'Please check in at ' + formatClubTime(H.lunchEnd) + '.',
+    };
+  }
+
+  if (minutes < H.open || minutes >= H.close) {
+    return {
+      title: 'Outside College Hours',
+      detail: 'The club room logs attendance from ' + formatClubTime(H.open) +
+        ' to ' + formatClubTime(H.close) + '. Please come back at ' +
+        formatClubTime(H.open) + '.',
+    };
+  }
+
+  return null;
+}
+
+function isWithinCollegeHours(date = new Date()) {
+  return getClosedReason(date) === null;
 }
 
 /**
@@ -37,10 +81,10 @@ function getAutoCheckoutTime(checkinDate) {
   const baseCheckout = new Date(checkinDate.getTime() + Shared.AUTO_CHECKOUT_LIMIT_MS);
 
   const noonBound = new Date(checkinDate);
-  noonBound.setHours(12, 20, 0, 0);
+  noonBound.setHours(0, Shared.HOURS.lunchStart, 0, 0);
 
   const afternoonBound = new Date(checkinDate);
-  afternoonBound.setHours(16, 10, 0, 0);
+  afternoonBound.setHours(0, Shared.HOURS.close, 0, 0);
 
   if (checkinDate < noonBound) {
     return baseCheckout > noonBound ? noonBound : baseCheckout;

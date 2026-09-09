@@ -20,9 +20,11 @@ written into a Google Sheet.
 ## Overview
 
 The club computer runs a display page showing a QR code. A member scans it,
-fills in their details once, and is checked in. Scanning again checks them out.
-Every code works exactly one time: the moment somebody uses it, the display
-replaces it with a new one.
+fills in their details once, and is checked in. Scanning again brings up those
+same details, read only, with a single check-out button.
+Every code works exactly one time and only for about thirty seconds: the moment
+somebody uses it, or the moment it goes stale, the display replaces it with a
+new one.
 
 There is nothing to install and no account to create. The whole thing is static
 HTML, CSS and JavaScript with no build step, hosted on Firebase, using Firestore
@@ -37,21 +39,44 @@ Google Sheet.
 
    mints a token   ------> QR ---- scan ---->  page opens with the token
         ^                                                |
-        |                                        fills in the form
-        |                                                |
-        |                                    token is spent inside a
-        |                                    Firestore transaction
+        |                                    token is spent immediately,
+        |                                    inside a Firestore transaction
         |                                                |
         +---- token document deleted <-------------------+
-              display mints the next one                 |
-                                                  checked in, or out if
-                                                  that roll number already
-                                                  has an open session
+        |     display mints the next one                 |
+        |                                        fills in the form
+        |                                                |
+        |                                         checked in, or out if
+        |                                         that roll number already
+        |                                         has an open session
+        |
+        +---- or nobody scans for thirty seconds, and the display
+              retires the code and puts up a fresh one
 ```
 
 Spending the token is a read then delete inside a transaction, so if two phones
 scan the same code at the same moment, exactly one of them wins. The other is
 told to scan the fresh code now on screen.
+
+A member who already has an open session never sees the form again. The page
+reads their session document back and shows it as a read-only popup — name,
+branch, roll number, phone, club role, purpose and the time they checked in —
+with one check-out button. Nothing on the way out is re-typed, so a check-out
+row can never disagree with the check-in row it closes. That is why the purpose
+note is stored on the session document and not only sent to the sheet.
+
+The token is spent when the member's page loads, not when they press the button.
+That matters: it means a code stops working the instant the person standing in
+front of the screen scans it, rather than staying live for however long they take
+to fill in the form. The cost is that reloading the member page after a scan
+needs a fresh scan.
+
+The display also retires an unscanned code on a timer, set by `TOKEN_LIFETIME_MS`
+in `admin.html`. Without it a photograph of the screen keeps working until
+somebody happens to use it, which is long enough to send to a friend who is not
+in the room. Shortening it makes a forwarded screenshot less useful and makes
+genuine scans expire more often between pointing the camera and tapping the link,
+so it is a knob to tune against how the room actually behaves.
 
 Members can scan with their phone camera app, or press **Scan QR Code** on the
 page to open the camera without leaving the browser. The second option exists
@@ -71,10 +96,11 @@ All time logic lives in `shared.js` and is shared by both pages.
 
 | Rule | Value |
 | :--- | :--- |
-| Logging allowed | 09:00 to 12:20, and 13:00 to 16:10 |
+| Logging allowed | 09:00 to 12:20, and 13:10 to 16:10 |
 | Maximum session | 3 hours |
 | Auto checkout | 3 hours after check in, or the end of the current block (12:20 or 16:10), whichever comes first |
 | Repeat check in | Blocked while the previous 3 hour window is still running |
+| Outside those hours | The display blurs the QR code and shows why, and the member page refuses the scan |
 
 The auto checkout sweep runs on the club computer once a minute. Sessions close
 automatically only while the display page is open, so it needs to stay up
@@ -84,7 +110,7 @@ through club hours.
 
 | Path | Purpose |
 | :--- | :--- |
-| `/` | Member page. Scan gate, check in and check out form, live countdown. |
+| `/` | Member page. Scan gate, check in form, check out review popup, live countdown. |
 | `/admin.html` | Club room display. Sign in, QR code, live roster, auto checkout sweep. |
 | `/resetpassword` | Change the display username and password. |
 
@@ -93,16 +119,17 @@ through club hours.
 An earlier version verified presence with browser geolocation. Indoors it needed
 large accuracy tolerances to work at all, which made the radius check close to
 meaningless, and it could be spoofed from the browser console in one line. A code
-that is physically on a screen in the room, and that stops working the moment it
-is used, is a better signal that somebody actually walked in.
+that is physically on a screen in the room, that stops working the moment it is
+used, and that expires within seconds either way, is a better signal that
+somebody actually walked in.
 
 ## Project structure
 
 | File | Role |
 | :--- | :--- |
 | `index.html` | Member page structure and Firebase bootstrap |
-| `app.js` | Member flow: token validation, camera scanner, session state, submission |
-| `admin.html` | Club room display: sign in gate, QR code, roster, sweep |
+| `app.js` | Member flow: token spending, camera scanner, session state, submission |
+| `admin.html` | Club room display: sign in gate, QR code and rotation, roster, sweep |
 | `admin-auth.js` | PBKDF2 credential check shared by the display and the reset page |
 | `resetpassword.html` | Password change form, served at `/resetpassword` |
 | `shared.js` | Time windows, Google Sheets dispatch, auto checkout sweep |
@@ -113,13 +140,15 @@ is used, is a better signal that somebody actually walked in.
 | `firestore.rules` | Firestore security rules |
 | `config.example.js` | Configuration template, copied to `config.js` |
 | `test-shared.js` | Session window checks, run with `node test-shared.js` |
+| `test-qr-rotation.js` | QR rotation checks, run with `node test-qr-rotation.js` |
+| `test-member-checkout.js` | Check-out popup checks, run with `node test-member-checkout.js` |
 
 ## Firestore collections
 
 | Collection | Contents |
 | :--- | :--- |
-| `qr_tokens` | One document per live QR code. Created by the display, deleted when spent. |
-| `active_sessions` | One document per member currently checked in. |
+| `qr_tokens` | One document per live QR code. Created by the display, deleted when spent or when it expires. |
+| `active_sessions` | One document per member currently checked in, including what they typed on the way in. |
 | `admin_config/auth` | Display username, PBKDF2 hash, salt and iteration count. |
 
 ## Setup
@@ -216,10 +245,22 @@ locally served code if it can reach that host.
 
 ```bash
 node test-shared.js
+node test-qr-rotation.js
+node test-member-checkout.js
 ```
 
-Covers the session window boundaries: when logging is allowed, and where the
-three hour limit gets clipped to the end of a college block.
+The first covers the session window boundaries: when logging is allowed, and
+where the three hour limit gets clipped to the end of a college block.
+
+The second runs the display's token logic against a fake Firestore and a
+hand-cranked clock, and checks the invariant the whole scheme rests on: exactly
+one code is live at any moment, whether the last one was spent or expired.
+
+The third runs the member page against a stand-in DOM and checks the check-out
+popup: that it lists every field the member filled in, that those values come
+from the session document rather than from the form, that none of them is a
+control anybody could edit, and that the row sent to the sheet is built from
+the same source.
 
 ## Security
 
@@ -253,6 +294,15 @@ Known limits, stated honestly:
 * **Anyone can still write to `qr_tokens`.** Rules cannot tell the club computer
   apart from a member's phone without authentication, so a determined member
   could mint a token and check in from home.
+* **Two people relaying a live code in real time still win.** Spending the token
+  on arrival and expiring it after thirty seconds kills the easy version of this,
+  where somebody photographs the screen and sends it to a friend who scans it
+  later. It does not stop a pair who coordinate: one stands at the screen without
+  scanning and passes the current code to a friend who uses it within seconds.
+  Nothing running only in the browser can close that, because proving the phone
+  is in the room needs a server that can see where the request came from. The
+  live roster on the display is the practical check: a club lead glancing at it
+  sees names appear for people who are not in the room.
 * **`active_sessions` is world readable and holds names and phone numbers.** The
   sweep and the check in lookup both need to read it without a signed in user.
 

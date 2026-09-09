@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Sreenidhi Ascend — club room QR display and auto-checkout sweeper." />
   <meta name="theme-color" content="#2d1b69" />
-  <title>Ascend — Club Room Display</title>
+  <title>Ascend Club Room Display</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="icon" type="image/png" href="ascend-logo.png" />
   <style>
@@ -33,6 +33,7 @@
     }
 
     .qr-frame {
+      position: relative;
       background: #ffffff;
       border-radius: 20px;
       padding: 18px;
@@ -46,6 +47,49 @@
       max-width: 420px;
       height: auto;
       image-rendering: pixelated;
+      transition: filter 0.3s var(--ease-clay), opacity 0.3s var(--ease-clay);
+    }
+
+    /* Outside club hours the code is still live, but nothing should be
+       scanned off it, so it is blurred behind the notice below. */
+    .qr-frame--closed canvas {
+      filter: blur(14px);
+      opacity: 0.5;
+    }
+
+    .qr-closed {
+      display: none;
+      position: absolute;
+      inset: 18px;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+
+    .qr-frame--closed .qr-closed {
+      display: flex;
+    }
+
+    .qr-closed__box {
+      background: var(--clay-card-bg);
+      border-radius: 18px;
+      padding: 18px 20px;
+      max-width: 300px;
+      box-shadow: var(--clay-card-shadow);
+    }
+
+    .qr-closed__title {
+      font-size: 1.15rem;
+      font-weight: 800;
+      color: var(--clay-text-primary);
+      margin: 0 0 6px;
+    }
+
+    .qr-closed__detail {
+      font-size: 0.88rem;
+      line-height: 1.45;
+      color: var(--clay-text-muted);
+      margin: 0;
     }
 
     .qr-card__title {
@@ -221,7 +265,7 @@
     <p class="lock__error" id="lock-error"></p>
 
     <div class="btn-row btn-row--center">
-      <button type="button" id="lock-submit" class="btn btn--checkin">Unlock Display</button>
+      <button type="button" id="lock-submit" class="btn btn--checkin">Sign In</button>
     </div>
 
     <a class="lock__link" href="resetpassword">Change the password</a>
@@ -231,9 +275,15 @@
 
     <section class="card qr-card">
       <h2 class="qr-card__title">Scan to Check In / Out</h2>
-      <p class="qr-card__hint">Each code works once. A fresh one appears the moment it is used.</p>
-      <div class="qr-frame">
+      <p class="qr-card__hint">Each code works once and expires within seconds. A fresh one appears automatically.</p>
+      <div class="qr-frame" id="qr-frame">
         <canvas id="qr-canvas"></canvas>
+        <div class="qr-closed">
+          <div class="qr-closed__box">
+            <p class="qr-closed__title" id="qr-closed-title"></p>
+            <p class="qr-closed__detail" id="qr-closed-detail"></p>
+          </div>
+        </div>
       </div>
       <p class="qr-card__meta" id="qr-meta">Generating code…</p>
     </section>
@@ -275,12 +325,24 @@
        ----------------------------------------------------------
        Owns two jobs the member phones cannot do reliably:
          1. hold exactly one live QR token and replace it the
-            instant a member spends it;
+            instant a member spends it, or when it grows stale;
          2. run the auto-checkout sweep on a timer, so sessions
             close even when every phone has left the building.
        ========================================================== */
 
     const SWEEP_INTERVAL_MS = 60 * 1000;
+
+    // How long a code stays valid if nobody spends it. This is the knob
+    // that decides how useful a photo of the screen is to somebody who is
+    // not in the room: shorter means a forwarded screenshot is dead before
+    // a friend can act on it, but it also means more members find their
+    // code expired between pointing the camera and tapping the link, and
+    // have to scan again. Thirty seconds is the compromise that survived
+    // the club room; tune it here if the room feels different.
+    // ponytail: a timer only defeats a delayed forward. Two people relaying
+    // a live code in real time still win, and nothing client-side can stop
+    // that — presence would need a server that can see the caller's network.
+    const TOKEN_LIFETIME_MS = 30 * 1000;
 
     // Remembers the token this machine minted last, so a reopened display
     // can retire it. The rules deny listing `qr_tokens` — that is what
@@ -290,11 +352,15 @@
 
     const qrCanvas = document.getElementById('qr-canvas');
     const qrMeta = document.getElementById('qr-meta');
+    const qrFrame = document.getElementById('qr-frame');
+    const qrClosedTitle = document.getElementById('qr-closed-title');
+    const qrClosedDetail = document.getElementById('qr-closed-detail');
     const rosterList = document.getElementById('roster-list');
     const rosterCount = document.getElementById('roster-count');
 
     let currentTokenId = null;
     let tokenUnsubscribe = null;
+    let rotateTimer = null;
 
     const qr = new QRious({
       element: qrCanvas,
@@ -338,12 +404,50 @@
           mintToken().catch(reportFatal);
         }
       });
+
+      clearTimeout(rotateTimer);
+      rotateTimer = setTimeout(() => rotateToken().catch(reportFatal), TOKEN_LIFETIME_MS);
+    }
+
+    /**
+     * Retires an unspent code and puts up a new one. Unsubscribing before
+     * the delete keeps the snapshot handler above from also minting, so
+     * exactly one code is ever live.
+     */
+    async function rotateToken() {
+      if (tokenUnsubscribe) {
+        tokenUnsubscribe();
+        tokenUnsubscribe = null;
+      }
+
+      const stale = currentTokenId;
+      currentTokenId = null;
+      if (stale) await db.collection('qr_tokens').doc(stale).delete();
+
+      await mintToken();
     }
 
     /** Retire the token left live when this display was last closed. */
     async function clearStaleToken() {
       const stale = localStorage.getItem(LAST_TOKEN_KEY);
       if (stale) await db.collection('qr_tokens').doc(stale).delete();
+    }
+
+    // ── CLOSED-HOURS NOTICE ───────────────────────
+
+    /**
+     * Blurs the code and explains why whenever a scan would be refused,
+     * reading the same `getClosedReason` the member page refuses with.
+     * Checked on a timer because the display sits untouched for hours and
+     * has to cross the lunch and closing boundaries on its own.
+     */
+    function refreshHoursNotice() {
+      const closed = getClosedReason();
+      qrFrame.classList.toggle('qr-frame--closed', Boolean(closed));
+      if (closed) {
+        qrClosedTitle.textContent = closed.title;
+        qrClosedDetail.textContent = closed.detail;
+      }
     }
 
     // ── ROSTER ─────────────────────────────────────────────────
@@ -415,6 +519,9 @@
       }
 
       db.collection('active_sessions').onSnapshot(renderRoster, reportFatal);
+
+      refreshHoursNotice();
+      setInterval(refreshHoursNotice, 10 * 1000);
 
       runAutoCheckoutSweep();
       setInterval(runAutoCheckoutSweep, SWEEP_INTERVAL_MS);

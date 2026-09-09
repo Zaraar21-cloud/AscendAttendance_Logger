@@ -41,12 +41,16 @@ service cloud.firestore {
     }
 
     // One-time QR tokens. The admin display creates one; the member page
-    // spends it by deleting it inside a transaction, which is what makes
-    // a code single-use. Note the honest limit: without authentication
-    // these rules cannot tell the club computer apart from a member's
-    // phone, so anyone can mint a token for themselves. Like the GPS
-    // check before it, the QR raises the effort of faking attendance
-    // rather than making it impossible.
+    // spends it by deleting it inside a transaction as soon as the page
+    // loads, which is what makes a code single-use. The display also
+    // deletes an unspent code after about thirty seconds, so a photograph
+    // of the screen goes stale before it can be forwarded usefully.
+    // Note the honest limit: without authentication these rules cannot
+    // tell the club computer apart from a member's phone, so anyone can
+    // mint a token for themselves, and two people relaying a live code in
+    // real time still succeed. Like the GPS check before it, the QR
+    // raises the effort of faking attendance rather than making it
+    // impossible.
     match /qr_tokens/{tokenId} {
 
       // `get` by id only — never `list`. This is what keeps the code
@@ -101,13 +105,16 @@ service cloud.firestore {
   }
 
   function isWellFormedSession(data) {
-    return data.keys().hasOnly(['name', 'branch', 'rollNumber', 'phone', 'role', 'clientTime', 'timestamp'])
+    return data.keys().hasOnly(['name', 'branch', 'rollNumber', 'phone', 'role', 'purpose', 'clientTime', 'timestamp'])
       && data.keys().hasAll(['name', 'rollNumber', 'clientTime', 'timestamp'])
       && data.name is string && data.name.size() > 0 && data.name.size() <= 100
       && data.branch is string && data.branch.size() <= 20
       && data.rollNumber is string && data.rollNumber.size() > 0 && data.rollNumber.size() <= 20
       && data.phone is string && data.phone.size() <= 15
       && data.role is string && data.role.size() <= 50
+      // Written on the way in so the check-out popup can show the member
+      // what they logged. The cap matches the form's maxlength.
+      && data.purpose is string && data.purpose.size() <= 200
       && data.clientTime is int
       && data.timestamp == request.time;
   }

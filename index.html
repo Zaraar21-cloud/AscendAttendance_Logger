@@ -127,7 +127,7 @@
     <div class="form-group" id="purpose-group">
       <label for="input-purpose">Purpose / Notes</label>
       <input type="text" id="input-purpose" class="form-input" placeholder="e.g. Smart India Hackathon"
-        autocomplete="off" />
+        maxlength="200" autocomplete="off" />
     </div>
 
     <!-- Action Button — label and colour set by app.js from session state -->
@@ -160,6 +160,23 @@
 
     <p class="session-hint">Tap <strong>Scan QR Code</strong> above to check out.</p>
   </section>
+
+  <!-- ═══════════ CHECK-OUT REVIEW POPUP ═══════════ -->
+  <!-- Shown instead of the form when a live session already exists: the
+       details are read back from Firestore, not re-typed. -->
+  <div class="modal-overlay" id="checkout-overlay">
+    <div class="modal modal--session" role="dialog" aria-labelledby="checkout-title">
+      <h2 class="modal__title" id="checkout-title">You're Checked In</h2>
+      <p class="modal__desc">These are the details you logged on the way in.</p>
+
+      <dl class="session-details" id="checkout-details"></dl>
+
+      <div class="modal__actions">
+        <button type="button" id="checkout-cancel" class="modal__btn modal__btn--cancel">Not Now</button>
+        <button type="button" id="checkout-confirm" class="modal__btn modal__btn--checkout">Check-Out</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ═══════════ CHECK-IN SUCCESS POPUP ═══════════ -->
   <div class="modal-overlay" id="success-overlay">

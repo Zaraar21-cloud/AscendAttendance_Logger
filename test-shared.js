@@ -18,25 +18,33 @@ const sandbox = { window: {}, console, db: null, fetch: null };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require('path').join(__dirname, 'shared.js'), 'utf8'), sandbox);
 
-const { isWithinCollegeHours, getAutoCheckoutTime, groupSessionsByRole } = sandbox;
+const { isWithinCollegeHours, getClosedReason, getAutoCheckoutTime, groupSessionsByRole } = sandbox;
 
 /** A Date today at the given wall-clock time. */
 const at = (h, m) => new Date(2026, 0, 15, h, m, 0, 0);
 const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 
-// ── College hours: 09:00–12:20 and 13:00–16:10 ────────────────
+// ── College hours: 09:00–12:20 and 13:10–16:10 ────────────────
 assert.strictEqual(isWithinCollegeHours(at(8, 59)), false, 'before opening');
 assert.strictEqual(isWithinCollegeHours(at(9, 0)), true, 'morning opens at 09:00');
 assert.strictEqual(isWithinCollegeHours(at(12, 19)), true, 'morning runs to 12:19');
 assert.strictEqual(isWithinCollegeHours(at(12, 20)), false, 'lunch gap starts at 12:20');
-assert.strictEqual(isWithinCollegeHours(at(13, 0)), true, 'afternoon opens at 13:00');
+assert.strictEqual(isWithinCollegeHours(at(13, 9)), false, 'lunch gap runs to 13:09');
+assert.strictEqual(isWithinCollegeHours(at(13, 10)), true, 'afternoon opens at 13:10');
 assert.strictEqual(isWithinCollegeHours(at(16, 9)), true, 'afternoon runs to 16:09');
 assert.strictEqual(isWithinCollegeHours(at(16, 10)), false, 'after closing');
+
+// ── Closed-hours notice: what the display blurs the code behind ──
+assert.strictEqual(getClosedReason(at(11, 0)), null, 'open hours have no notice');
+assert.strictEqual(getClosedReason(at(12, 30)).title, 'Lunch Time', 'lunch is named as lunch');
+assert.match(getClosedReason(at(12, 30)).detail, /1:10 ?\s?PM/, 'lunch points at the reopening time');
+assert.strictEqual(getClosedReason(at(7, 0)).title, 'Outside College Hours', 'before opening');
+assert.strictEqual(getClosedReason(at(18, 0)).title, 'Outside College Hours', 'after closing');
 
 // ── Auto-checkout: 3 hours, clipped to the end of the block ───
 assert.strictEqual(hhmm(getAutoCheckoutTime(at(9, 0))), '12:00', '3h fits inside the morning block');
 assert.strictEqual(hhmm(getAutoCheckoutTime(at(10, 0))), '12:20', '3h overruns the morning, clipped to 12:20');
-assert.strictEqual(hhmm(getAutoCheckoutTime(at(13, 0))), '16:00', '3h fits inside the afternoon block');
+assert.strictEqual(hhmm(getAutoCheckoutTime(at(13, 10))), '16:10', '3h from the afternoon open runs into the close');
 assert.strictEqual(hhmm(getAutoCheckoutTime(at(14, 0))), '16:10', '3h overruns the afternoon, clipped to 16:10');
 assert.strictEqual(hhmm(getAutoCheckoutTime(at(12, 30))), '15:30', 'past noon uses the afternoon bound');
 
