@@ -55,47 +55,60 @@ function doPost(e) {
           .setMimeType(ContentService.MimeType.JSON);
       }
 
-      var dataRange = sheet.getDataRange();
-      var values = dataRange.getValues();
-      var foundRowIndex = -1;
+      // The auto sweep can close a session on a later day than the check-in,
+      // and the check-in row sits on the tab for the day it was written. Look
+      // there first, then at today's tab. A tab that does not exist is never
+      // created here, so a stale `checkInDate` cannot litter the spreadsheet.
+      var sheets = [];
+      if (data.checkInDate && data.checkInDate !== sheetName) {
+        var checkInSheet = ss.getSheetByName(data.checkInDate);
+        if (checkInSheet) sheets.push(checkInSheet);
+      }
+      sheets.push(sheet);
 
-      // Start from bottom to find the most recent row for this user
-      for (var i = values.length - 1; i > 0; i--) {
-        var rowName = values[i][1] || '';   // Col B: Name
-        var rowRoll = values[i][3] || '';   // Col D: Roll Number
-        var rowPhone = values[i][4] || '';  // Col E: Phone Number
+      for (var s = 0; s < sheets.length; s++) {
+        var target = sheets[s];
+        var values = target.getDataRange().getValues();
 
-        var isMatch = false;
-        if (data.rollNumber && rowRoll.toString().toLowerCase() === data.rollNumber.toString().toLowerCase()) {
-          isMatch = true;
-        } else if (data.phone && rowPhone.toString() === data.phone.toString()) {
-          isMatch = true;
-        } else if (data.name && rowName.toString().toLowerCase() === data.name.toString().toLowerCase()) {
-          isMatch = true;
-        }
+        // Start from bottom to find the most recent row for this user
+        for (var i = values.length - 1; i > 0; i--) {
+          var rowName = values[i][1] || '';   // Col B: Name
+          var rowRoll = values[i][3] || '';   // Col D: Roll Number
+          var rowPhone = values[i][4] || '';  // Col E: Phone Number
 
-        if (isMatch) {
-          foundRowIndex = i + 1; // 1-based index for getRange
-          break;
+          var isMatch = false;
+          if (data.rollNumber && rowRoll.toString().toLowerCase() === data.rollNumber.toString().toLowerCase()) {
+            isMatch = true;
+          } else if (data.phone && rowPhone.toString() === data.phone.toString()) {
+            isMatch = true;
+          } else if (data.name && rowName.toString().toLowerCase() === data.name.toString().toLowerCase()) {
+            isMatch = true;
+          }
+
+          if (isMatch) {
+            var foundRowIndex = i + 1; // 1-based index for getRange
+            // Only the Check-Out Time (Col I) and how it was closed (Col J)
+            // change. Purpose and Check-In Time are the check-in's to keep.
+            target.getRange(foundRowIndex, 9).setValue(timeString);
+            if (data.verificationMethod) {
+              target.getRange(foundRowIndex, 10).setValue(data.verificationMethod);
+            }
+            return ContentService
+              .createTextOutput(JSON.stringify({ status: 'success', message: 'Check-Out logged successfully.' }))
+              .setMimeType(ContentService.MimeType.JSON);
+          }
         }
       }
 
-      if (foundRowIndex !== -1) {
-        // Update Check-Out Time (Col I, which is index 9)
-        sheet.getRange(foundRowIndex, 9).setValue(timeString);
-        return ContentService
-          .createTextOutput(JSON.stringify({ status: 'success', message: 'Check-Out logged successfully.' }))
-          .setMimeType(ContentService.MimeType.JSON);
-      } else {
-        // If no prior check-in found, append a new row with Check-In left blank
-        var rowOut = [
-          dateString, data.name || '', data.branch || '', data.rollNumber || '', data.phone || '', data.role || '', data.purpose || '', "", timeString, data.verificationMethod || ''
-        ];
-        sheet.appendRow(rowOut);
-        return ContentService
-          .createTextOutput(JSON.stringify({ status: 'success', message: 'Check-Out logged (No previous Check-In found).' }))
-          .setMimeType(ContentService.MimeType.JSON);
-      }
+      // No prior check-in row anywhere: append one that still carries the
+      // purpose and check-in time the session was holding.
+      var rowOut = [
+        dateString, data.name || '', data.branch || '', data.rollNumber || '', data.phone || '', data.role || '', data.purpose || '', data.checkInTime || "", timeString, data.verificationMethod || ''
+      ];
+      sheet.appendRow(rowOut);
+      return ContentService
+        .createTextOutput(JSON.stringify({ status: 'success', message: 'Check-Out logged (No previous Check-In found).' }))
+        .setMimeType(ContentService.MimeType.JSON);
 
     } else {
       // CHECK-IN

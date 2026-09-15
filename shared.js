@@ -195,6 +195,15 @@ function groupSessionsByRole(sessions) {
 // AUTO CHECK-OUT SWEEP
 // ──────────────────────────────────────────────────────────────
 
+/**
+ * The tab a given day's rows live on: 'yyyy-MM-dd', matching how the Apps
+ * Script names each day's sheet.
+ */
+function sheetDateKey(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+}
+
 let isSweeping = false;
 
 /**
@@ -219,6 +228,8 @@ async function runAutoCheckoutSweep() {
 
       sweptRolls.push(data.rollNumber || 'Unknown');
 
+      const checkinDate = new Date(data.clientTime);
+
       const payload = {
         timestamp: `${checkoutDate.toLocaleDateString('en-GB')}, ${checkoutDate.toLocaleTimeString('en-US')}`,
         action: 'CHECK-OUT',
@@ -227,7 +238,13 @@ async function runAutoCheckoutSweep() {
         rollNumber: data.rollNumber || 'Unknown',
         phone: data.phone || '',
         role: data.role || '',
-        purpose: '',
+        // The sweep only runs while the display is open, so a session that
+        // ran past its limit after closing time is swept the next morning —
+        // its check-in row is in an earlier day's tab. These three tell the
+        // sheet where that row is, and what to write if it is gone.
+        checkInDate: sheetDateKey(checkinDate),
+        checkInTime: checkinDate.toLocaleTimeString('en-US'),
+        purpose: data.purpose || '',
         verificationMethod: 'Auto (Time Limit Reached)',
       };
 
