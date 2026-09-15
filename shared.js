@@ -163,6 +163,32 @@ function roleColor(role) {
 }
 
 /**
+ * Who a session belongs to. The same name, branch and roll number is the
+ * same person, so two rows carrying all three are one member checked in
+ * twice, not two members. A check-in names its document after this, which
+ * is what stops a second check-in creating a second row; the roster filters
+ * on it too, for rows written before that was true. Slashes are not legal
+ * in a Firestore document id.
+ */
+function sessionKey(data) {
+  return ['name', 'branch', 'rollNumber']
+    .map((field) => ((data[field] || '').trim().toLowerCase()))
+    .join('|')
+    .replace(/\//g, '-');
+}
+
+/** Repeat check-ins by one person collapsed to their earliest. */
+function dedupeSessions(sessions) {
+  const seen = new Set();
+  return sessions.filter((data) => {
+    const key = sessionKey(data);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
  * Buckets open sessions under their role, in dropdown order.
  * @returns {{role: string, heading: string, members: object[]}[]}
  */

@@ -18,7 +18,8 @@ const sandbox = { window: {}, console, db: null, fetch: null };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require('path').join(__dirname, 'shared.js'), 'utf8'), sandbox);
 
-const { isWithinCollegeHours, getClosedReason, getAutoCheckoutTime, groupSessionsByRole, roleColor } = sandbox;
+const { isWithinCollegeHours, getClosedReason, getAutoCheckoutTime, groupSessionsByRole,
+  roleColor, sessionKey, dedupeSessions } = sandbox;
 
 // `Shared` is a top-level `const` in shared.js, so it lands in the context's
 // lexical scope rather than on the sandbox object. Ask the context for it.
@@ -74,6 +75,42 @@ assert.strictEqual(
 assert.strictEqual(names(grouped[0]), 'B,D', 'check-in order kept inside a group');
 assert.strictEqual(names(grouped[2]), 'A,E', 'a blank role counts as Member');
 
+// ── Member identity: same name, branch and roll is the same person ──
+// This is both the roster filter and the Firestore document id a check-in
+// writes to, so a false match hides a real member and a false miss puts one
+// on the display twice.
+const member = (name, branch, roll) => ({ name: name, branch: branch, rollNumber: roll });
+
+assert.strictEqual(
+  sessionKey(member(' Rahul Sharma ', 'CSE', '21B91A0501')),
+  sessionKey(member('rahul sharma', 'cse', '21b91a0501')),
+  'spacing and case do not make a second person'
+);
+assert.notStrictEqual(
+  sessionKey(member('Rahul Sharma', 'CSE', '21B91A0501')),
+  sessionKey(member('Rahul Sharma', 'ECE', '21B91A0501')),
+  'same name, different branch is a different person'
+);
+assert.notStrictEqual(
+  sessionKey(member('Rahul Sharma', 'CSE', '21B91A0501')),
+  sessionKey(member('Rahul Sharma', 'CSE', '21B91A0502')),
+  'same name, different roll number is a different person'
+);
+assert.ok(!sessionKey(member('A/B', 'CSE', '21B91A0501')).includes('/'), 'no slash in a document id');
+
+const deduped = dedupeSessions([
+  { ...member('Rahul Sharma', 'CSE', '21B91A0501'), clientTime: 1, role: 'Software Lead' },
+  { ...member('rahul sharma ', 'cse', '21b91a0501'), clientTime: 2, role: 'Software Lead' },
+  { ...member('Rahul Sharma', 'ECE', '21B91A0501'), clientTime: 3, role: 'Software Lead' },
+  { ...member('Diya Sharma', 'CSE', '21B91A0777'), clientTime: 4, role: 'Member' },
+]);
+assert.strictEqual(deduped.length, 3, 'the repeat check-in is dropped, the namesake is kept');
+assert.strictEqual(deduped[0].clientTime, 1, 'the earliest check-in is the one kept');
+assert.strictEqual(
+  groupSessionsByRole(deduped)[0].members.length, 2,
+  'the Software Lead card shows the two real people, not three rows'
+);
+
 // ── Role colours: one per role, none repeated ───────────────
 // The display tells roles apart by colour alone, so a role added to the
 // dropdown without a colour, or two roles sharing one, is a real bug.
@@ -84,4 +121,4 @@ const colors = Shared.ROLE_ORDER.map(roleColor);
 assert.strictEqual(new Set(colors).size, colors.length, 'two roles share a colour');
 assert.strictEqual(roleColor('Some Unlisted Role'), '#6b5b95', 'unlisted role falls back');
 
-console.log('OK — session window, roster grouping and role colour checks passed');
+console.log('OK — session window, roster grouping, dedupe and role colour checks passed');

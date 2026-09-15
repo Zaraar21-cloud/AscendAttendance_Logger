@@ -14,8 +14,9 @@ rules_version = '2';
 //    * documents must match the exact shape the client writes
 //    * field lengths are capped so the collections cannot be
 //      used as free storage
-//    * `update` is denied outright — documents in both
-//      collections are created once and deleted, never edited
+//    * a `qr_tokens` document is created once and deleted,
+//      never edited; an `active_sessions` document may only be
+//      rewritten in the same valid shape
 //
 //  If this club ever needs real guarantees about who checked in,
 //  the fix is Firebase Anonymous or Google auth plus an
@@ -31,13 +32,16 @@ service cloud.firestore {
       // The client lists open sessions to run auto-checkout sweeps.
       allow read: if true;
 
-      allow create: if isWellFormedSession(request.resource.data);
+      // A session document is named after the member (name, branch and roll
+      // number), so checking in again overwrites your own row rather than
+      // adding a second one. That overwrite is an `update`, so it has to be
+      // allowed — under the same shape check as a create, and giving away
+      // nothing new, since anyone who could overwrite a session could
+      // already delete it outright.
+      allow create, update: if isWellFormedSession(request.resource.data);
 
       // Check-out deletes the session document.
       allow delete: if true;
-
-      // Sessions are immutable once written.
-      allow update: if false;
     }
 
     // One-time QR tokens. The admin display creates one; the member page

@@ -587,7 +587,11 @@ async function commitAttendance(action, fields, button) {
         purpose: payload.purpose,
         clientTime: clientTime,
       };
-      const ref = await db.collection('active_sessions').add({
+      // Named after the member rather than auto-generated, so a second
+      // check-in — a stale lookup, a second device, a double tap — lands on
+      // the same document and replaces it instead of adding a second row.
+      const ref = db.collection('active_sessions').doc(sessionKey(session));
+      await ref.set({
         ...session,
         timestamp: firebase.firestore.FieldValue.serverTimestamp(),
       });

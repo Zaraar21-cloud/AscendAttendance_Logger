@@ -124,6 +124,9 @@ const sandbox = {
   setInterval: clock.setInterval,
   runAutoCheckoutSweep: () => {},
   getClosedReason: () => null,
+  // Stubbed like the grouping above — the real filter is checked against
+  // shared.js in test-shared.js; here it must only stay out of the way.
+  dedupeSessions: (sessions) => sessions,
   groupSessionsByRole: (sessions) => [{ role: 'Member', heading: 'Members', members: sessions }],
   roleColor: () => '#6b5b95',
   loadCredentials: async () => ({}),

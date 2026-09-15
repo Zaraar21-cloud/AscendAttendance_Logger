@@ -617,9 +617,14 @@
       announceChanges(snapshot);
       rosterGroups.innerHTML = '';
 
-      const sessions = snapshot.docs
-        .map((doc) => doc.data())
-        .sort((a, b) => a.clientTime - b.clientTime);
+      // Deduped because rows written before check-ins were keyed by member
+      // can still hold the same person twice; the count below is drawn from
+      // the same list, so the head and the cards cannot disagree.
+      const sessions = dedupeSessions(
+        snapshot.docs
+          .map((doc) => doc.data())
+          .sort((a, b) => a.clientTime - b.clientTime)
+      );
 
       rosterNumber.textContent = sessions.length;
 
