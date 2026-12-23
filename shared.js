@@ -99,7 +99,7 @@ function getAutoCheckoutTime(checkinDate) {
 
 async function submitAttendance(payload) {
   if (!Shared.APPS_SCRIPT_URL) {
-    console.warn('[Ascend] Apps Script URL not configured — payload:', payload);
+    console.warn('[Ascend] Apps Script URL not configured.');
     return false;
   }
 

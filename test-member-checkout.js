@@ -59,6 +59,7 @@ const sandbox = {
   clearInterval() {},
   setInterval: () => 0,
   URLSearchParams: URLSearchParams,
+  cancelAnimationFrame() {},
 };
 vm.createContext(sandbox);
 
@@ -68,7 +69,7 @@ const source = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 vm.runInContext(
   source +
     '\n;globalThis.__app = {' +
-    '  DOM: DOM,' +
+    '  DOM: DOM, openScanner, closeScanner,' +
     '  cacheDOMReferences: cacheDOMReferences,' +
     '  showCheckoutPopup: showCheckoutPopup,' +
     '  buildPayload: buildPayload,' +
@@ -168,3 +169,24 @@ assert.strictEqual(typed.rollNumber, '21B91A1234');
 assert.strictEqual(typed.purpose, 'Robotics build');
 
 console.log('OK — check-out popup checks passed');
+
+async function cancelPendingCamera() {
+  let grant;
+  let stops = 0;
+  sandbox.navigator = {
+    mediaDevices: { getUserMedia: () => new Promise(resolve => { grant = resolve; }) },
+  };
+  const opening = app.openScanner();
+  app.closeScanner();
+  grant({ getTracks: () => [{ stop() { stops++; } }] });
+  await opening;
+  assert.strictEqual(stops, 1, 'late stream is released immediately');
+  assert.strictEqual(app.DOM.scannerVideo.srcObject, null);
+  assert(!app.DOM.scannerOverlay.classList.contains('active'));
+  console.log('OK — cancelled camera stays closed');
+}
+
+cancelPendingCamera().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -3,42 +3,28 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description"
     content="Sreenidhi Ascend Incubation Centre — Automated entry & attendance logging system with one-time QR verification." />
   <meta name="theme-color" content="#2d1b69" />
   <title>Sreenidhi Ascend</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="member.css" />
   <link rel="icon" type="image/png" href="ascend-logo.png" />
 </head>
 
 <body>
 
-  <!-- ═══════════ BACKGROUND ═══════════ -->
-  <div id="dot-field-bg" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: -1;"></div>
-
-  <!-- ═══════════ TOAST CONTAINER ═══════════ -->
-  <div id="toast-container" class="toast-container"></div>
-
-  <!-- ═══════════ HEADER / BRANDING ═══════════ -->
-  <header class="header">
-    <div class="header__brand">
-      <div class="header__logo">
-        <img src="ascend-logo.png" alt="Ascend Logo"
-          style="width: 100%; height: 100%; object-fit: contain; border-radius: 14px;" />
-      </div>
-      <h1 class="header__title">Sreenidhi Ascend</h1>
-    </div>
-    <p class="header__subtitle">ATTENDANCE LOGGER</p>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <header class="member-brand">
+    <img src="ascend-logo.png" alt="Sreenidhi Ascend" width="112">
+    <span>Incubation Centre</span>
   </header>
-
-  <!-- ═══════════ ACCENT STRIP ═══════════ -->
-  <div class="accent-strip"></div>
 
   <!-- ═══════════ SCAN GATE ═══════════ -->
   <!-- Shown whenever the page was not opened by a live QR code. -->
   <section class="card gate-card" id="gate-card" style="display: none;">
-    <div class="gate-card__icon">
+    <div class="entry-head"><div class="gate-card__icon" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
         stroke-linejoin="round">
         <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -48,15 +34,27 @@
         <path d="M20 14v3M17 20h4M14 20h0" />
       </svg>
     </div>
-    <h2 class="gate-card__title">Scan to Log</h2>
+    <div><p id="entry-state" role="status"></p>
+      <h1 class="gate-card__title">Log your visit</h1>
+    </div></div>
     <p class="gate-card__text" id="gate-text">
       Scan the QR code on the Incubation Centre screen to log your attendance.
     </p>
 
     <div class="btn-row btn-row--center gate-card__actions">
       <button type="button" id="btn-scan" class="btn btn--checkin">
-        Scan QR Code
+        Scan QR code
       </button>
+    </div>
+    <details class="scan-help">
+      <summary>Having trouble scanning?</summary>
+      <p>Allow camera access in your browser, or use your phone’s camera app to open the code on the centre screen. If a code expires, scan the next one.</p>
+    </details>
+    <div class="hours">
+      <h2>Centre hours</h2>
+      <p id="centre-schedule"></p>
+      <p id="next-change"></p>
+      <p id="session-limit"></p>
     </div>
   </section>
 
@@ -202,7 +200,8 @@
         <video id="scanner-video" playsinline muted autoplay></video>
         <div class="scanner__reticle"></div>
       </div>
-      <p class="scanner__status" id="scanner-status">Starting camera…</p>
+      <p class="scanner__status" role="status" id="scanner-status">Starting camera…</p>
+      <button type="button" id="switch-camera" hidden>Switch camera</button>
       <button type="button" id="scanner-cancel" class="modal__btn modal__btn--cancel">Cancel</button>
     </div>
   </div>
@@ -220,65 +219,12 @@
   <!-- Deployment config: git-ignored. Copy config.example.js to config.js. -->
   <script src="config.js"></script>
   <script>
-    if (!window.AppSecrets) {
-      throw new Error(
-        'config.js is missing. Copy config.example.js to config.js and fill in your deployment values.'
-      );
-    }
-    firebase.initializeApp(window.AppSecrets.firebase);
-    const db = firebase.firestore();
+    const db = window.AppSecrets?.firebase && window.firebase
+      ? firebase.initializeApp(window.AppSecrets.firebase).firestore()
+      : null;
   </script>
-  <script src="borderglow.js"></script>
-  <script src="dotfield.js"></script>
   <script src="shared.js"></script>
   <script src="app.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      const bgContainer = document.getElementById('dot-field-bg');
-      if (bgContainer) {
-        new DotField(bgContainer, {
-          dotRadius: 1.5,
-          dotSpacing: 14,
-          bulgeStrength: 67,
-          glowRadius: 160,
-          sparkle: false,
-          waveAmplitude: 0,
-          // Colors matched to Sreenidhi Ascend Palette
-          gradientFrom: 'rgba(45, 27, 105, 0.75)', // --ascend-navy (darker)
-          gradientTo: 'rgba(0, 145, 234, 0.65)',   // --ascend-blue (darker)
-          glowColor: 'rgba(216, 27, 96, 0.15)'     // --ascend-magenta slightly more visible glow
-        });
-      }
-
-      // Initialize BorderGlow on input fields
-      const inputs = document.querySelectorAll('.form-input, .form-select');
-      inputs.forEach(input => {
-        new BorderGlow(input, {
-          className: 'glow-wrap-input',
-          backgroundColor: 'var(--clay-bg)', // match input background
-          glowColor: '260 70 60', // Ascend Navy-ish glow
-          borderRadius: 16,
-          colors: ['#2d1b69', '#d81b60', '#0091ea'],
-          glowRadius: 15,
-          edgeSensitivity: 20
-        });
-      });
-
-      // Initialize BorderGlow on the single action button
-      const actionBtn = document.getElementById('btn-action');
-      if (actionBtn) {
-        new BorderGlow(actionBtn, {
-          className: 'glow-wrap-btn',
-          backgroundColor: 'transparent',
-          glowColor: '200 100 50', // Ascend Blue-ish glow
-          borderRadius: 18,
-          colors: ['#0091ea', '#00b0ff', '#ffffff'],
-          glowRadius: 20
-        });
-      }
-    });
-  </script>
-
 </body>
 
 </html>

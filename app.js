@@ -41,6 +41,7 @@ let activeSession = null;
 
 /** The `?t=` token from the QR, if this page was opened by a scan. */
 let scanToken = null;
+let tokenFailure = null;
 
 // ──────────────────────────────────────────────────────────────
 // INITIALIZATION
@@ -50,6 +51,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   cacheDOMReferences();
   loadFromLocalStorage();
   bindEvents();
+  updateCentreHours();
+  setInterval(updateCentreHours, 15000);
+  if (!db) {
+    showGate("Attendance is unavailable. Check the network or ask the centre team for help.");
+    DOM.btnScan.disabled = true;
+    return;
+  }
 
   scanToken = new URLSearchParams(location.search).get('t');
 
@@ -61,7 +69,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (!scanToken) {
     showGate(AppConfig.SCAN_PROMPT);
   } else if (!(await consumeToken(scanToken))) {
-    showGate(AppConfig.SPENT_PROMPT);
+    showGate(tokenFailure || AppConfig.SPENT_PROMPT);
   } else if (activeSession) {
     // Already checked in: there is nothing left to fill in, so show what
     // Firestore holds and offer the one action that remains.
@@ -70,6 +78,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     showForm();
   }
 });
+
+function updateCentreHours() {
+  const h = Shared.HOURS;
+  const clock = formatCentreTime;
+  const now = new Date();
+  const reason = getClosedReason(now);
+  const end = getAutoCheckoutTime(now);
+  document.getElementById('session-limit').textContent = reason || activeSession ? '' :
+    'Check in now for a visit until ' + formatClockTime(end.getTime()) + '.';
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  const next = minutes < h.open ? h.open : minutes < h.lunchStart ? h.lunchStart
+    : minutes < h.lunchEnd ? h.lunchEnd : minutes < h.close ? h.close : h.open;
+  document.getElementById('entry-state').textContent = reason ? reason.title : 'Open now';
+  document.getElementById('centre-schedule').textContent =
+    clock(h.open) + ' – ' + clock(h.lunchStart) + '  /  ' + clock(h.lunchEnd) + ' – ' + clock(h.close);
+  document.getElementById('next-change').textContent =
+    (reason ? 'Opens at ' : next === h.lunchStart ? 'Lunch starts at ' : 'Closes at ') + clock(next);
+}
 
 function cacheDOMReferences() {
   const ids = [
@@ -118,6 +144,7 @@ function saveFieldToLocalStorage(fieldId, value) {
 
 /** No usable token: tell the member to scan, and show their live session if any. */
 function showGate(message) {
+  updateCentreHours();
   DOM.gateText.textContent = message;
   DOM.gateCard.style.display = 'block';
   DOM.mainCard.style.display = 'none';
@@ -281,7 +308,16 @@ function bindEvents() {
   DOM.checkoutConfirm.addEventListener('click', handleCheckout);
   DOM.checkoutCancel.addEventListener('click', closeCheckoutPopup);
 
-  DOM.btnScan.addEventListener('click', openScanner);
+  DOM.btnScan.addEventListener('click', () => openScanner());
+  document.getElementById('switch-camera').addEventListener('click', () => {
+    const next = cameraFacing === 'environment' ? 'user' : 'environment';
+    closeScanner();
+    openScanner(next);
+  });
+  window.addEventListener('pagehide', closeScanner);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && DOM.scannerOverlay.classList.contains('active')) closeScanner();
+  });
   DOM.scannerCancel.addEventListener('click', closeScanner);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -345,35 +381,50 @@ async function buildDecoder() {
   };
 }
 
-async function openScanner() {
+// Ignore late camera permissions and decodes after cancel, switch or page exit.
+let scannerGeneration = 0;
+let cameraFacing = 'environment';
+async function openScanner(facing = 'environment') {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     showToast('This browser cannot use the camera. Scan the code with your camera app instead.', 'error');
     return;
   }
 
+  const generation = ++scannerGeneration;
+  cameraFacing = facing;
   DOM.scannerStatus.textContent = 'Starting camera…';
   DOM.scannerOverlay.classList.add('active');
+  DOM.scannerCancel.focus();
 
   try {
-    scanStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' } },
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: facing } },
       audio: false,
     });
-    DOM.scannerVideo.srcObject = scanStream;
+    if (generation !== scannerGeneration) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    scanStream = stream;
+    DOM.scannerVideo.srcObject = stream;
+    document.getElementById('switch-camera').hidden = false;
     await DOM.scannerVideo.play();
 
+    if (generation !== scannerGeneration) return;
     const decode = await buildDecoder();
+    if (generation !== scannerGeneration) return;
     DOM.scannerStatus.textContent = 'Point your camera at the code on the Incubation Centre screen.';
-    scanLoop(decode);
+    scanLoop(decode, generation);
   } catch (err) {
+    if (generation !== scannerGeneration) return;
     closeScanner();
     showToast(cameraErrorMessage(err), 'error');
   }
 }
 
-function scanLoop(decode) {
+function scanLoop(decode, generation) {
   const tick = async () => {
-    if (!scanStream) return;
+    if (!scanStream || generation !== scannerGeneration) return;
 
     let text = null;
     try {
@@ -382,6 +433,7 @@ function scanLoop(decode) {
       console.error('[Ascend] Decode error:', err);
     }
 
+    if (generation !== scannerGeneration) return;
     if (text && handleScannedText(text)) return;
 
     scanFrameId = requestAnimationFrame(tick);
@@ -417,6 +469,9 @@ function handleScannedText(text) {
 }
 
 function closeScanner() {
+  scannerGeneration++;
+  document.getElementById('switch-camera').hidden = true;
+  if (DOM.scannerOverlay.classList.contains('active')) DOM.btnScan.focus();
   cancelAnimationFrame(scanFrameId);
   scanFrameId = null;
 
@@ -450,8 +505,9 @@ function cameraErrorMessage(err) {
  * @returns {Promise<boolean>} true if this caller claimed the token
  */
 async function consumeToken(token) {
-  const ref = db.collection('qr_tokens').doc(token);
+  tokenFailure = null;
   try {
+    const ref = db.collection('qr_tokens').doc(token);
     await db.runTransaction(async (tx) => {
       const doc = await tx.get(ref);
       if (!doc.exists) throw new Error('TOKEN_SPENT');
@@ -459,7 +515,7 @@ async function consumeToken(token) {
     });
     return true;
   } catch (err) {
-    if (err.message !== 'TOKEN_SPENT') console.error('[Ascend] Token consume failed:', err);
+    if (err.message !== 'TOKEN_SPENT') tokenFailure = 'Could not check this code. Check your connection and scan the current code again.';
     return false;
   }
 }

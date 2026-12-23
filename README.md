@@ -8,7 +8,7 @@ Attendance for the Sreenidhi Ascend Incubation Centre, replacing the paper regis
 Members scan a single use QR code shown on the Incubation Centre computer, and each visit is
 written into a Google Sheet.
 
-[**Open the live app**](https://ascend-attendance-logger.web.app/)
+[Current live version](https://ascend-attendance-logger.web.app/)
 
 ![Vanilla JS](https://img.shields.io/badge/Vanilla_JS-ES6%2B-f7df1e?style=flat-square&logo=javascript&logoColor=black)
 ![Firebase](https://img.shields.io/badge/Firebase-Hosting_%2B_Firestore-ffca28?style=flat-square&logo=firebase&logoColor=black)
@@ -16,6 +16,18 @@ written into a Google Sheet.
 ![License](https://img.shields.io/badge/License-MIT-6b5b95?style=flat-square)
 
 </div>
+
+## Member check-in
+
+![Ascend check-in showing the QR scanner button, centre hours and automatic check-out time](docs/preview.webp)
+
+[Desktop](docs/desktop.webp) · [Mobile](docs/mobile.webp)
+
+The member page shows whether the centre is open and when a visit would end. At 10:30 AM, the three-hour limit would run into lunch, so the page shows **12:20 PM**. The afternoon session starts at **1:10 PM**.
+
+Choose **Scan QR code** and point the camera at the centre display. Switch cameras if needed, or cancel with Escape. Cancelling also releases the camera if the browser grants permission after the scanner closes.
+
+The preview uses a sample clock. The [live app](https://ascend-attendance-logger.web.app/) may show the earlier layout.
 
 ## Overview
 
@@ -247,7 +259,11 @@ locally served code if it can reach that host.
 node test-shared.js
 node test-qr-rotation.js
 node test-member-checkout.js
+node test-sheet-logging.js
+node test-toasts.js
 ```
+
+The member checks also simulate a delayed camera permission. The last two scripts cover sheet routing and visit notifications.
 
 The first covers the session window boundaries: when logging is allowed, and
 where the three hour limit gets clipped to the end of a college block.
@@ -306,8 +322,7 @@ Known limits, stated honestly:
 * **`active_sessions` is world readable and holds names and phone numbers.** The
   sweep and the check in lookup both need to read it without a signed in user.
 
-All three have the same fix: Firebase Authentication with an admin account, which
-would let `qr_tokens` writes and `active_sessions` reads be restricted properly.
+Use Firebase Authentication and enforce roles in Firestore rules before collecting real member details. Restrict token creation to the centre and limit session reads to authorised users. Those controls alone cannot prevent live code sharing.
 Until then, treat the log as a good faith record rather than an audit trail.
 
 ## License
